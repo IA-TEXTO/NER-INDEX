@@ -1,0 +1,15 @@
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+pydantic-settings
+python-dotenv
+sqlalchemy
+psycopg[binary]
+httpx
+Pillow
+pdf2image
+paddleocr
+rapidfuzz
+scikit-learn
+joblib

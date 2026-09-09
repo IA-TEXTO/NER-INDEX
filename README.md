@@ -1,0 +1,522 @@
+# BertIndex
+
+**BertIndex** é uma plataforma experimental de Recuperação de Informação para comparar estratégias de busca sobre o mesmo corpus documental e o mesmo texto produzido pelo OCR.
+
+O projeto mantém três estratégias independentes:
+
+- **NER / Entity Search**: recuperação baseada em entidades nomeadas, como pessoas e locais;
+- **TF-IDF**: recuperação lexical baseada na frequência dos termos;
+- **Hybrid Search**: combinação explicável dos scores NER e TF-IDF com pesos configuráveis.
+
+O objetivo é permitir experimentos reproduzíveis para comparar precisão, recall, F1 e qualidade do ranking, mantendo a explicabilidade de cada método.
+
+## Visão geral
+
+O pipeline principal é:
+
+```text
+Documento
+   │
+   ▼
+Upload FastAPI
+   │
+   ▼
+OCR PaddleOCR
+   │
+   ▼
+documents.content  (texto contínuo do documento)
+   ├─────────────────────────────┐
+   ▼                             ▼
+NER                         TF-IDF
+   │                             │
+normalização                    pré-processamento lexical
+   │                             │
+entities + entity_mentions      matriz documento × termo
+   │                             │
+PostgreSQL                      data/tfidf
+   └──────────────┬──────────────┘
+                  ▼
+           Busca Hybrid opcional
+```
+
+Cada documento é tratado como um único texto contínuo. O sistema não usa página como unidade de indexação e não cria estruturas `page` ou `page_number`.
+
+## Objetivo científico
+
+NER e TF-IDF recebem o mesmo `documents.content`, produzido pelo mesmo OCR. Isso permite atribuir diferenças de recuperação ao método de indexação, reduzindo a influência de diferenças no texto de entrada.
+
+O projeto foi organizado para responder perguntas como:
+
+- NER recupera melhor documentos que contêm nomes de pessoas e locais?
+- TF-IDF recupera melhor documentos por correspondência lexical?
+- A combinação dos métodos melhora o ranking?
+- Qual combinação de pesos NER/TF-IDF apresenta melhor desempenho?
+
+O frontend permite executar várias consultas, comparar os métodos simultaneamente, variar pesos e exportar os resultados. Métricas de relevância só são calculadas quando o pesquisador informa julgamentos de relevância.
+
+## Tecnologias
+
+### Backend
+
+- Python, FastAPI e Uvicorn;
+- PostgreSQL, SQLAlchemy e psycopg;
+- PaddleOCR com GPU;
+- scikit-learn e joblib;
+- RapidFuzz;
+- Docker e Docker Compose.
+
+### Frontend
+
+- React, TypeScript e Vite;
+- Tailwind CSS;
+- React Query;
+- Recharts;
+- Lucide Icons;
+- Nginx para servir o build de produção.
+
+## Estrutura do projeto
+
+```text
+Bertindex/
+├── app/
+│   ├── api/routes/
+│   │   ├── documents.py       # Upload, OCR, NER e indexação
+│   │   ├── search.py          # Busca NER
+│   │   ├── tfidf.py           # Busca e rebuild TF-IDF
+│   │   └── hybrid.py          # Busca híbrida e rankings separados
+│   ├── core/config.py
+│   ├── db/
+│   │   ├── database.py
+│   │   └── models.py
+│   └── services/
+│       ├── entity_normalizer.py
+│       ├── hybrid_service.py
+│       ├── index_service.py
+│       ├── ner_client.py
+│       ├── ocr_service.py
+│       └── tfidf_service.py
+├── frontend/
+│   ├── src/api/               # Camada HTTP centralizada
+│   ├── src/components/
+│   ├── src/hooks/
+│   ├── src/pages/
+│   ├── Dockerfile
+│   └── nginx.conf
+├── tests/
+├── data/                      # Dados locais, ignorados pelo Git
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+└── README.md
+```
+
+## Pré-requisitos
+
+Para executar a configuração completa:
+
+- Docker;
+- Docker Compose v2;
+- NVIDIA Container Toolkit;
+- GPU compatível com a imagem PaddlePaddle usada pelo backend;
+- acesso à API de NER configurada em `NER_API_URL`.
+
+O serviço `api` usa `gpus: all` no Compose porque o OCR atual utiliza PaddleOCR com GPU. Se a execução for adaptada para CPU, o serviço e a imagem PaddlePaddle precisam ser ajustados de acordo com o ambiente.
+
+## Configuração
+
+Crie o arquivo de ambiente local a partir do exemplo:
+
+```bash
+cp .env.example .env
+```
+
+Variáveis disponíveis:
+
+| Variável | Descrição |
+|---|---|
+| `POSTGRES_DB` | Nome do banco PostgreSQL |
+| `POSTGRES_USER` | Usuário do banco |
+| `POSTGRES_PASSWORD` | Senha local do banco |
+| `POSTGRES_HOST` | Host do PostgreSQL no Compose, normalmente `postgres` |
+| `POSTGRES_PORT` | Porta interna do PostgreSQL, normalmente `5432` |
+| `NER_API_URL` | URL do serviço/API que extrai entidades |
+| `CORS_ORIGINS` | Origens permitidas para desenvolvimento local |
+| `TFIDF_INDEX_DIR` | Diretório opcional do índice TF-IDF; padrão `/app/data/tfidf` |
+
+Nunca publique `.env`, senhas, tokens, documentos ou índices persistidos no repositório. O `.gitignore` já exclui esses arquivos.
+
+## Executar com Docker Compose
+
+Suba PostgreSQL, API e frontend:
+
+```bash
+docker compose up -d --build
+```
+
+Serviços:
+
+| Serviço | Endereço |
+|---|---|
+| Frontend | http://localhost:5173 |
+| Health do frontend | http://localhost:5173/health |
+| API | http://localhost:8008 |
+| Swagger | http://localhost:8008/docs |
+| PostgreSQL publicado localmente | `localhost:5435` |
+
+O frontend de produção usa `/backend` como URL da API. O Nginx encaminha esse caminho internamente para o serviço Docker `api:8000`. Assim, o navegador usa a mesma origem do frontend e não depende de `localhost:8008` ou de CORS para as requisições de produção.
+
+Verificar o estado dos containers:
+
+```bash
+docker compose ps
+```
+
+Acompanhar logs:
+
+```bash
+docker compose logs -f api
+docker compose logs -f frontend
+```
+
+Parar os serviços:
+
+```bash
+docker compose down
+```
+
+## Indexação de documentos
+
+O endpoint de upload executa o pipeline real:
+
+```text
+Upload
+  → OCR
+  → limpeza do texto
+  → NER
+  → normalização de entidades
+  → índice NER
+  → rebuild completo do TF-IDF
+```
+
+Formatos aceitos: PDF, PNG, JPG/JPEG, WEBP e TIFF.
+
+### Pela interface
+
+1. Abra http://localhost:5173;
+2. acesse **Documentos**;
+3. arraste os arquivos ou selecione-os;
+4. aguarde o OCR, NER e TF-IDF terminarem.
+
+### Pela API
+
+```bash
+curl -X POST http://localhost:8008/api/documents/index \
+  -F "file=@./documento.pdf"
+```
+
+Quando o upload passa pelo frontend em produção:
+
+```bash
+curl -X POST http://localhost:5173/backend/api/documents/index \
+  -F "file=@./documento.pdf"
+```
+
+O proxy Nginx aceita arquivos de até 100 MB e possui timeout ampliado para OCR e indexação.
+
+## Índice NER
+
+O índice NER mantém as estruturas existentes:
+
+### `documents`
+
+`id`, `external_id`, `title`, `content`, `file_path` e `created_at`.
+
+### `entities`
+
+`id`, `type`, `value` e `normalized_value`.
+
+Existe uma restrição única em `(type, normalized_value)` para representar variantes equivalentes por uma entidade canônica.
+
+### `entity_mentions`
+
+`id`, `document_id`, `entity_id`, `start_position`, `end_position`, `confidence` e `context`.
+
+O `EntityNormalizer` pertence ao índice NER. Ele não é utilizado no TF-IDF.
+
+## Índice TF-IDF
+
+O serviço está em `app/services/tfidf_service.py` e utiliza `TfidfVectorizer` do scikit-learn.
+
+### Pré-processamento
+
+O texto é processado com regras simples e reproduzíveis:
+
+1. normalização Unicode NFKD;
+2. remoção de acentos;
+3. lowercase;
+4. remoção de pontuação;
+5. tokenização por espaços;
+6. remoção de stopwords em português;
+7. criação de unigramas e **bigrams** com `ngram_range=(1, 2)`.
+
+Não são usados fuzzy matching, `EntityNormalizer`, stemming, lematização, embeddings ou LLM para o ranking TF-IDF.
+
+Assim, no TF-IDF, `João` e `Neiva` são termos lexicais. O método não sabe que `João Neiva` é uma entidade do tipo `LOCAL`.
+
+### Representação e atualização
+
+Cada linha da matriz representa um documento e cada coluna representa um termo ou bigram:
+
+```text
+documento × termo
+```
+
+A consulta é transformada pelo mesmo vectorizer e comparada com os documentos usando cosine similarity.
+
+O vocabulário e a matriz são ajustados usando todos os documentos. O IDF depende do corpus inteiro; por isso, adicionar um documento pode alterar os pesos dos termos existentes. A solução inicial reconstrói o índice completo após cada novo documento, priorizando correção experimental e reprodutibilidade.
+
+### Persistência
+
+O índice é persistido em `data/tfidf/`:
+
+```text
+tfidf_vectorizer.joblib
+tfidf_matrix.joblib
+document_ids.json
+tfidf_metadata.json
+```
+
+### Buscar com TF-IDF
+
+```bash
+curl -X POST http://localhost:8008/api/search/tfidf \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"João Neiva","top_k":10,"min_score":0.05}'
+```
+
+Reconstruir manualmente:
+
+```bash
+curl -X POST http://localhost:8008/api/search/tfidf/rebuild
+```
+
+`min_score` é um parâmetro experimental. O valor `0.05` é apenas um ponto inicial e deve ser calibrado com consultas e julgamentos de relevância.
+
+## Busca NER
+
+```bash
+curl --get http://localhost:8008/api/search/text \
+  --data-urlencode 'query=João Neiva' \
+  --data-urlencode 'threshold=90'
+```
+
+O resultado preserva entidades identificadas, matches, score NER, rank e trecho do documento quando disponíveis.
+
+## Busca Hybrid
+
+A busca Hybrid executa NER e TF-IDF na mesma requisição e em paralelo.
+
+O score final é:
+
+```text
+hybrid_score = α × ner_score + β × tfidf_score
+```
+
+onde `α` é `ner_weight` e `β` é `tfidf_weight`.
+
+Exemplo:
+
+```bash
+curl -X POST http://localhost:8008/api/search/combined \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "query": "prefeitura João Neiva",
+    "mode": "hybrid",
+    "top_k": 10,
+    "min_score": 0.05,
+    "ner_threshold": 90,
+    "ner_weight": 0.4,
+    "tfidf_weight": 0.6
+  }'
+```
+
+Para comparar os rankings separadamente na mesma chamada:
+
+```bash
+curl -X POST http://localhost:8008/api/search/combined \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"João Neiva","mode":"separate","top_k":10}'
+```
+
+No modo Hybrid, a resposta pode conter score final, scores individuais, contribuições dos pesos, ranks individuais, `source`, entidades encontradas e explicação textual do cálculo.
+
+Definir `ner_weight: 0` ou `tfidf_weight: 0` permite testar a influência isolada de uma fonte mantendo o endpoint Hybrid.
+
+## Frontend
+
+O frontend é uma aplicação React responsiva com tema escuro padrão e alternância para tema claro.
+
+Páginas disponíveis:
+
+- **Dashboard**: visão geral do corpus e status dos métodos;
+- **Busca**: NER, TF-IDF, Hybrid e comparação separada;
+- **Documentos**: upload real para o pipeline;
+- **Indexação**: status e rebuild do índice;
+- **Experimentos**: comparações, sweep de pesos, métricas e exportação;
+- **Configurações**: status e URL da API.
+
+A camada HTTP fica em `frontend/src/api/` e usa a variável `VITE_API_URL` durante o build. Em desenvolvimento local, o valor padrão é `http://localhost:8008`; no container de produção, o Compose usa `/backend`.
+
+Build local:
+
+```bash
+cd frontend
+npm install
+npm run build
+```
+
+Desenvolvimento:
+
+```bash
+cd frontend
+cp .env.example .env
+npm run dev
+```
+
+## Experimentos
+
+Na página **Experimentos**, é possível:
+
+- executar várias consultas em um único run;
+- selecionar NER, TF-IDF e Hybrid simultaneamente;
+- configurar `top_k`, `min_score` e threshold NER;
+- configurar os pesos do Hybrid;
+- visualizar score médio e score por consulta;
+- executar varredura de pesos;
+- exportar CSV e JSON;
+- registrar os parâmetros do experimento.
+
+Informe uma consulta por linha:
+
+```text
+João Neiva
+Espírito Santo
+Jan Carlos Mai Fornaciari
+```
+
+Para calcular métricas de Information Retrieval, informe julgamentos de relevância no formato:
+
+```text
+João Neiva || 18952-2015,documento-02
+Espírito Santo || documento-03
+```
+
+O sistema calcula, por método e consulta:
+
+```text
+Precision = documentos relevantes recuperados / documentos recuperados
+Recall    = documentos relevantes recuperados / documentos relevantes existentes
+F1        = média harmônica entre Precision e Recall
+```
+
+Sem ground truth, a interface mostra `—` para as métricas e mantém apenas os scores reais retornados pelos métodos. Isso evita apresentar métricas artificiais.
+
+## Testes
+
+Os testes do backend devem ser executados dentro do container:
+
+```bash
+docker compose build api
+docker compose run --rm --no-deps api \
+  python3 -m unittest discover -s tests -v
+```
+
+O frontend pode ser validado pelo build Docker:
+
+```bash
+docker compose build frontend
+```
+
+Verificação rápida:
+
+```bash
+curl http://localhost:8008/
+curl http://localhost:5173/health
+```
+
+## Limpar o ambiente
+
+### Limpar apenas o índice TF-IDF
+
+```bash
+docker compose exec api rm -rf /app/data/tfidf/*
+curl -X POST http://localhost:8008/api/search/tfidf/rebuild
+```
+
+### Resetar completamente o banco e o corpus local
+
+Este procedimento remove documentos, entidades, menções, arquivos OCR e o volume PostgreSQL:
+
+```bash
+docker compose down -v
+
+find data/documents -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+find data/ocr -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+find data/tfidf -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+
+docker compose up -d --build
+```
+
+## Troubleshooting
+
+### Frontend mostra API offline
+
+```bash
+docker compose ps
+curl http://localhost:5173/backend/
+curl http://localhost:8008/
+```
+
+Depois faça um hard refresh no navegador (`Ctrl + Shift + R`).
+
+### Upload retorna HTTP 413
+
+O Nginx do frontend aceita até 100 MB. Confirme se a imagem atual foi reconstruída:
+
+```bash
+docker compose build frontend
+docker compose up -d frontend
+```
+
+### API ainda está iniciando
+
+O PaddleOCR pode baixar e carregar modelos na primeira inicialização:
+
+```bash
+docker compose logs -f api
+```
+
+### Container órfão no Compose
+
+```bash
+docker compose down --remove-orphans
+docker compose up -d --build
+```
+
+## Limitações atuais
+
+- a lista persistida de documentos ainda não possui uma rota dedicada no backend;
+- os julgamentos de relevância são informados manualmente no frontend;
+- a reconstrução do TF-IDF é completa após alterações no corpus;
+- a estratégia Hybrid é uma fusão linear explicável, não um modelo de embeddings;
+- a qualidade do NER depende da API configurada em `NER_API_URL`;
+- o serviço OCR atual foi configurado para GPU.
+
+## Próximos experimentos
+
+- persistir conjuntos de consultas e julgamentos de relevância;
+- adicionar Precision@K, Recall@K, F1@K, MAP, MRR e nDCG;
+- comparar múltiplos corpora e versões do OCR;
+- avaliar stemming e lematização como condições experimentais separadas;
+- adicionar busca semântica por embeddings mantendo a mesma interface de avaliação;
+- estudar atualização incremental ou índices externos para corpora maiores.
