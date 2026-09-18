@@ -13,3 +13,4 @@ paddleocr
 rapidfuzz
 scikit-learn
 joblib
+sentence-transformers==3.4.1

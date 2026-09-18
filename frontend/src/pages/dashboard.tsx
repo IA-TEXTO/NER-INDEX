@@ -41,6 +41,14 @@ const methods = [
     color: "text-amber-300",
     badge: "Disponível",
   },
+  {
+    name: "Embeddings",
+    subtitle: "Semantic Retrieval",
+    description: "Recuperação por proximidade semântica com índice independente.",
+    icon: Sparkles,
+    color: "text-emerald-300",
+    badge: "Experimental",
+  },
 ];
 
 export function DashboardPage() {
@@ -94,9 +102,9 @@ export function DashboardPage() {
                 <h2 className="font-semibold">Métodos disponíveis</h2>
                 <p className="mt-1 text-sm text-muted-foreground">Estratégias configuradas para o experimento atual.</p>
               </div>
-              <Badge variant="success"><span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />3 métodos</Badge>
+              <Badge variant="success"><span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />4 métodos</Badge>
             </div>
-            <div className="grid gap-3 md:grid-cols-3">
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
               {methods.map((method) => {
                 const Icon = method.icon;
                 return (

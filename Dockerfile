@@ -22,6 +22,8 @@ WORKDIR /app
 COPY requirements.txt .
 
 RUN python3 -m pip install --upgrade pip && \
+    python3 -m pip install --index-url https://download.pytorch.org/whl/cpu \
+        torch==2.5.1+cpu && \
     python3 -m pip install -r requirements.txt
 
 # Código da aplicação
@@ -32,7 +34,8 @@ COPY tests ./tests
 RUN mkdir -p \
     /app/data/documents \
     /app/data/ocr \
-    /app/data/tfidf
+    /app/data/tfidf \
+    /app/data/embeddings
 
 # Porta da API
 EXPOSE 8000

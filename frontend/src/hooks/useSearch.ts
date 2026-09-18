@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import {
+  searchEmbeddings,
   searchHybrid,
   searchNER,
   searchSeparate,
@@ -20,6 +21,7 @@ export function useSearch() {
     }) => {
       if (method === "ner") return searchNER(query, config.topK, config.nerThreshold);
       if (method === "tfidf") return searchTFIDF(query, config.topK, config.minScore);
+      if (method === "embeddings") return searchEmbeddings(query, config.topK, config.minScore);
       if (method === "separate") {
         return searchSeparate(query, config.topK, config.nerThreshold, config.minScore);
       }

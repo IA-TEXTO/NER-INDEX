@@ -35,6 +35,18 @@ interface RawTfidfResponse {
   }>;
 }
 
+interface RawEmbeddingResponse {
+  query: string;
+  model_name?: string;
+  results: Array<{
+    document_id: string;
+    title?: string;
+    score: number;
+    rank?: number;
+    snippet?: string;
+  }>;
+}
+
 interface RawCombinedResponse {
   query: string;
   mode: "hybrid";
@@ -124,6 +136,41 @@ export async function searchTFIDF(query: string, topK = 10, minScore = 0.05) {
     results: response.results.map(mapTfidfResult),
     totalDocuments: response.results.length,
   } satisfies SearchResponse;
+}
+
+function mapEmbeddingResult(result: RawEmbeddingResponse["results"][number]): SearchResult {
+  return {
+    documentId: result.document_id,
+    documentTitle: result.title,
+    score: result.score,
+    rank: result.rank,
+    snippet: result.snippet,
+    source: "embeddings",
+  };
+}
+
+export async function searchEmbeddings(query: string, topK = 10, minScore = 0.25) {
+  const response = await apiRequest<RawEmbeddingResponse>("/api/search/embeddings", {
+    method: "POST",
+    body: JSON.stringify({
+      query,
+      top_k: topK,
+      min_score: minScore,
+    }),
+  });
+  return {
+    query: response.query,
+    mode: "embeddings" as const,
+    results: response.results.map(mapEmbeddingResult),
+    totalDocuments: response.results.length,
+  } satisfies SearchResponse;
+}
+
+export async function rebuildEmbeddings() {
+  return apiRequest<{ status: string; model_name?: string; index: Record<string, unknown> }>(
+    "/api/search/embeddings/rebuild",
+    { method: "POST" },
+  );
 }
 
 export async function searchHybrid(

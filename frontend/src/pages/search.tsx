@@ -15,7 +15,8 @@ import { Badge } from "../components/ui/badge";
 const methods: Array<{ id: RetrievalMethod; label: string; description: string }> = [
   { id: "ner", label: "NER", description: "Entidades" },
   { id: "tfidf", label: "TF-IDF", description: "Lexical" },
-  { id: "hybrid", label: "Híbrido", description: "Score combinado" },
+  { id: "hybrid", label: "Híbrido", description: "NER + TF-IDF" },
+  { id: "embeddings", label: "Embeddings", description: "Semântico" },
   { id: "separate", label: "Comparar", description: "Dois rankings" },
 ];
 
@@ -72,7 +73,7 @@ export function SearchPage() {
       <PageIntro
         eyebrow="Retrieval workspace"
         title="Pesquisar documentos"
-        description="Execute uma estratégia individual, combine NER e TF-IDF ou compare os rankings simultaneamente."
+        description="Execute NER, TF-IDF, embeddings, o Hybrid explicável ou compare os rankings NER/TF-IDF simultaneamente."
         action={<Badge variant="muted"><Keyboard size={13} /> Ctrl + K</Badge>}
       />
 
@@ -95,7 +96,7 @@ export function SearchPage() {
               <div className="text-sm font-semibold">Método de recuperação</div>
               <div className="mt-1 text-xs text-muted-foreground">Escolha como a consulta será avaliada.</div>
             </div>
-            <div className="grid grid-cols-4 rounded-lg border border-border bg-surface p-1">
+            <div className="grid grid-cols-5 rounded-lg border border-border bg-surface p-1">
               {methods.map((item) => (
                 <button key={item.id} onClick={() => { setMethod(item.id); setResult(null); }} className={"rounded-md px-3 py-2 text-xs transition " + (method === item.id ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
                   <span className="block font-medium">{item.label}</span><span className={"mt-0.5 hidden text-[10px] sm:block " + (method === item.id ? "text-indigo-100" : "text-muted-foreground/70")}>{item.description}</span>
@@ -143,7 +144,7 @@ export function SearchPage() {
         </div>
 
         <aside className="space-y-4">
-          <Card><CardContent className="p-5"><div className="mb-4 flex items-center gap-2 text-sm font-semibold"><Command size={16} className="text-indigo-300" />Como interpretar</div><div className="space-y-4 text-xs leading-5 text-muted-foreground"><div><span className="font-medium text-cyan-300">NER</span> encontra entidades e variantes normalizadas.</div><div><span className="font-medium text-violet-300">TF-IDF</span> mede a similaridade dos termos do texto.</div><div><span className="font-medium text-amber-300">Hybrid</span> mostra a contribuição de cada fonte no score final.</div></div></CardContent></Card>
+          <Card><CardContent className="p-5"><div className="mb-4 flex items-center gap-2 text-sm font-semibold"><Command size={16} className="text-indigo-300" />Como interpretar</div><div className="space-y-4 text-xs leading-5 text-muted-foreground"><div><span className="font-medium text-cyan-300">NER</span> encontra entidades e variantes normalizadas.</div><div><span className="font-medium text-violet-300">TF-IDF</span> mede a similaridade dos termos do texto.</div><div><span className="font-medium text-amber-300">Hybrid</span> mostra a contribuição de NER e TF-IDF no score final.</div><div><span className="font-medium text-emerald-300">Embeddings</span> recupera por proximidade semântica sem entrar no Hybrid.</div></div></CardContent></Card>
           {result && "weights" in result && result.weights && <Card><CardContent className="p-5"><div className="mb-4 text-sm font-semibold">Configuração registrada</div><div className="space-y-3 text-xs"><div className="flex justify-between"><span className="text-muted-foreground">NER weight</span><span className="font-mono text-cyan-300">{result.weights.ner.toFixed(2)}</span></div><div className="flex justify-between"><span className="text-muted-foreground">TF-IDF weight</span><span className="font-mono text-violet-300">{result.weights.tfidf.toFixed(2)}</span></div><div className="flex justify-between"><span className="text-muted-foreground">Documentos</span><span className="font-mono">{results.length}</span></div></div></CardContent></Card>}
         </aside>
       </div>

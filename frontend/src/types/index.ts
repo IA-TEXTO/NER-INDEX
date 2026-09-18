@@ -1,4 +1,4 @@
-export type RetrievalMethod = "ner" | "tfidf" | "hybrid" | "separate";
+export type RetrievalMethod = "ner" | "tfidf" | "hybrid" | "embeddings" | "separate";
 
 export interface Entity {
   id?: number;
@@ -23,7 +23,20 @@ export interface DocumentRecord {
   status?: "indexed" | "processing" | "error";
   nerIndexed?: boolean;
   tfidfIndexed?: boolean;
+  embeddingsIndexed?: boolean;
   createdAt?: string;
+}
+
+export interface DocumentListResponse {
+  documents: DocumentRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+  indexStatus?: {
+    ner: boolean;
+    tfidf: boolean;
+    embeddings: boolean;
+  };
 }
 
 export interface SearchResult {
@@ -35,7 +48,7 @@ export interface SearchResult {
   nerRank?: number | null;
   tfidfRank?: number | null;
   rank?: number;
-  source?: "ner" | "tfidf" | "both";
+  source?: "ner" | "tfidf" | "embeddings" | "both";
   snippet?: string;
   matchedEntities?: Entity[];
   explanation?: {
@@ -88,7 +101,7 @@ export interface Experiment {
   method: RetrievalMethod;
   query?: string;
   queries?: string[];
-  methods?: Array<"ner" | "tfidf" | "hybrid">;
+  methods?: Array<"ner" | "tfidf" | "hybrid" | "embeddings">;
   topK: number;
   nerWeight?: number;
   tfidfWeight?: number;
@@ -109,7 +122,7 @@ export interface ExperimentResult {
   nerScore?: number;
   tfidfScore?: number;
   snippet?: string;
-  source?: "ner" | "tfidf" | "both";
+  source?: "ner" | "tfidf" | "embeddings" | "both";
   precision?: number;
   recall?: number;
   f1?: number;
@@ -143,6 +156,15 @@ export interface UploadResponse {
     index?: {
       documents: number;
       vocabulary: number;
+      matrix_shape: number[];
+    };
+  };
+  embeddings?: {
+    status: string;
+    model_name?: string;
+    index?: {
+      documents: number;
+      dimension: number;
       matrix_shape: number[];
     };
   };

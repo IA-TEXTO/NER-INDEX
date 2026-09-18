@@ -196,6 +196,7 @@ Upload
   → normalização de entidades
   → índice NER
   → rebuild completo do TF-IDF
+  → rebuild completo de embeddings (quando EMBEDDING_AUTO_REBUILD=true)
 ```
 
 Formatos aceitos: PDF, PNG, JPG/JPEG, WEBP e TIFF.
@@ -222,6 +223,20 @@ curl -X POST http://localhost:5173/backend/api/documents/index \
 ```
 
 O proxy Nginx aceita arquivos de até 100 MB e possui timeout ampliado para OCR e indexação.
+
+### Listar o corpus persistido
+
+A página **Documentos** consulta o banco por meio de `GET /api/documents`.
+O endpoint não devolve o conteúdo OCR; retorna metadados, paginação e o estado
+dos índices de corpus:
+
+```bash
+curl 'http://localhost:8008/api/documents?limit=100&offset=0'
+```
+
+As flags `tfidf_indexed` e `embeddings_indexed` indicam que os artefatos
+persistidos do índice correspondente existem para o corpus. Elas não são
+colunas adicionadas à tabela NER `documents`.
 
 ## Índice NER
 
@@ -301,6 +316,76 @@ curl -X POST http://localhost:8008/api/search/tfidf/rebuild
 ```
 
 `min_score` é um parâmetro experimental. O valor `0.05` é apenas um ponto inicial e deve ser calibrado com consultas e julgamentos de relevância.
+
+## Índice de embeddings
+
+O índice semântico é independente dos índices NER e TF-IDF. Ele utiliza
+sentence-transformers com o modelo multilíngue configurável:
+
+~~~text
+sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+~~~
+
+O modelo codifica o documents.content completo em vetores normalizados. A
+consulta também é codificada pelo mesmo modelo e os documentos são ordenados
+por cosine similarity. O método não usa EntityNormalizer, fuzzy matching ou
+o score do NER.
+
+Os arquivos persistidos em data/embeddings/ são:
+
+~~~text
+embedding_matrix.npy
+embedding_document_ids.json
+embedding_metadata.json
+~~~
+
+A assinatura do corpus é armazenada nos metadados. Quando o corpus muda, uma
+busca pode reconstruir o índice completo; também é possível reconstruí-lo
+explicitamente:
+
+~~~bash
+curl -X POST http://localhost:8008/api/search/embeddings/rebuild
+~~~
+
+Consultar status:
+
+~~~bash
+curl http://localhost:8008/api/search/embeddings/status
+~~~
+
+Buscar documentos semanticamente:
+
+~~~bash
+curl -X POST http://localhost:8008/api/search/embeddings   -H 'Content-Type: application/json'   -d '{"query":"informações sobre João Neiva","top_k":10,"min_score":0.25}'
+~~~
+
+O min_score de embeddings é independente do min_score do TF-IDF e deve ser
+calibrado experimentalmente. O modelo pode ser alterado por
+EMBEDDING_MODEL_NAME; ao trocar o modelo, o índice deve ser reconstruído.
+
+O upload pode reconstruir automaticamente o índice de embeddings depois do
+NER e do TF-IDF. Esse comportamento é controlado por
+EMBEDDING_AUTO_REBUILD=true. Em instalações que preferem reconstrução manual,
+defina EMBEDDING_AUTO_REBUILD=false.
+
+### Comparação e Hybrid
+
+A página Experimentos permite selecionar:
+
+- NER;
+- TF-IDF;
+- Hybrid;
+- Embeddings.
+
+O método Hybrid continua usando exclusivamente:
+
+~~~text
+Hybrid = α × NER + β × TF-IDF
+~~~
+
+Embeddings é executado como uma estratégia separada e nunca entra nessa fórmula.
+Assim, o experimento pode comparar Embeddings vs Hybrid vs NER vs TF-IDF sem
+alterar a interpretação do Hybrid.
 
 ## Busca NER
 

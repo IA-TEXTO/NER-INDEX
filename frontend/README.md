@@ -70,9 +70,11 @@ Os contratos disponíveis usam os endpoints existentes:
 - POST /api/search/combined;
 - POST /api/search/tfidf/rebuild;
 - POST /api/documents/index.
+- GET /api/documents?limit=100&offset=0.
 
-Listagem persistida de documentos e um endpoint de ground truth ainda não são
-expostos pelo backend atual. A página Experimentos executa comparações reais
+O endpoint de listagem consulta os documentos persistidos no PostgreSQL e a
+página Documentos atualiza a tabela após cada upload. Um endpoint de ground
+truth ainda não é exposto pelo backend atual. A página Experimentos executa comparações reais
 orquestrando os endpoints de busca existentes, permite várias consultas por
 execução, varredura de pesos Hybrid e exportação CSV/JSON. Precision, Recall e
 F1 só são calculados quando o pesquisador informa julgamentos no formato:
@@ -81,3 +83,16 @@ F1 só são calculados quando o pesquisador informa julgamentos no formato:
 João Neiva || 18952-2015,documento-02
 Espírito Santo || documento-03
 ~~~
+
+
+## Embeddings nos experimentos
+
+A busca semântica é uma estratégia independente. O frontend usa:
+
+- POST /api/search/embeddings;
+- POST /api/search/embeddings/rebuild;
+- GET /api/search/embeddings/status.
+
+Na página Experimentos, Embeddings pode ser selecionado ao lado de NER, TF-IDF
+e Hybrid. O Hybrid permanece restrito à fusão NER + TF-IDF. O sweep de pesos
+também varia somente os pesos de NER e TF-IDF, sem incluir embeddings.

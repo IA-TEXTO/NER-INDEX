@@ -5,14 +5,28 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent } from "../components/ui/card";
 import { Badge } from "../components/ui/badge";
 import { Progress } from "../components/ui/progress";
-import { rebuildTfidf } from "../api/search";
+import { rebuildEmbeddings, rebuildTfidf } from "../api/search";
 
 const nerSteps = ["Documento", "OCR", "Texto", "NER", "Normalização", "Índice NER"];
 const tfidfSteps = ["Documento", "Texto", "Pré-processamento", "TF-IDF", "Índice TF-IDF"];
+const embeddingSteps = ["Documento", "Texto", "Modelo semântico", "Vetores normalizados", "Índice Embeddings"];
 
 export function IndexingPage() {
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState("");
+
+  async function rebuildEmbeddingsIndex() {
+    setRunning(true);
+    setMessage("");
+    try {
+      const response = await rebuildEmbeddings();
+      setMessage("Índice de embeddings reconstruído: " + JSON.stringify(response.index));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Não foi possível reconstruir o índice de embeddings.");
+    } finally {
+      setRunning(false);
+    }
+  }
 
   async function rebuild() {
     setRunning(true);
@@ -29,22 +43,24 @@ export function IndexingPage() {
 
   return (
     <div>
-      <PageIntro eyebrow="Pipeline control" title="Indexação" description="Acompanhe a arquitetura compartilhada: o mesmo texto OCR alimenta NER e TF-IDF." action={<Button onClick={rebuild} disabled={running}><RefreshCw size={16} className={running ? "animate-spin" : ""} />Reconstruir TF-IDF</Button>} />
+      <PageIntro eyebrow="Pipeline control" title="Indexação" description="O mesmo texto OCR alimenta índices independentes de NER, TF-IDF e embeddings; o Hybrid usa somente NER + TF-IDF." action={<Button onClick={rebuild} disabled={running}><RefreshCw size={16} className={running ? "animate-spin" : ""} />Reconstruir TF-IDF</Button>} />
 
       {message && <div className="mb-5 rounded-xl border border-border bg-surface px-4 py-3 text-sm text-muted-foreground">{message}</div>}
 
-      <div className="grid gap-5 xl:grid-cols-2">
+      <div className="grid gap-5 xl:grid-cols-3">
         <PipelineCard title="NER / Entity Index" description="Entidades nomeadas, normalização e menções no PostgreSQL." icon={Network} color="text-cyan-300" steps={nerSteps} />
         <PipelineCard title="TF-IDF / Lexical Index" description="Termos do documento completo e matriz esparsa persistida." icon={Sparkles} color="text-violet-300" steps={tfidfSteps} />
+        <PipelineCard title="Embeddings / Semantic Index" description="Vetores semânticos persistidos e consultados por similaridade." icon={Sparkles} color="text-emerald-300" steps={embeddingSteps} />
       </div>
 
       <Card className="mt-5">
         <CardContent className="p-6">
-          <div className="mb-5 flex items-center justify-between"><div><h2 className="font-semibold">Ações de indexação</h2><p className="mt-1 text-sm text-muted-foreground">O upload real já executa OCR + NER + TF-IDF para cada documento.</p></div><Badge variant="success">Backend conectado</Badge></div>
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="mb-5 flex items-center justify-between"><div><h2 className="font-semibold">Ações de indexação</h2><p className="mt-1 text-sm text-muted-foreground">O upload executa OCR + NER + TF-IDF e tenta reconstruir embeddings automaticamente.</p></div><Badge variant="success">Backend conectado</Badge></div>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             <ActionCard title="Indexar NER" description="Selecione documentos para iniciar o pipeline de OCR e NER." icon={Network} href="/documents" />
             <ActionCard title="Indexar TF-IDF" description="Reconstrua o índice lexical completo do corpus atual." icon={Database} onClick={rebuild} loading={running} />
-            <ActionCard title="Indexar tudo" description="Envie documentos e execute as duas estratégias." icon={FileText} href="/documents" />
+            <ActionCard title="Indexar embeddings" description="Reconstrua o índice semântico do corpus atual." icon={Sparkles} onClick={rebuildEmbeddingsIndex} loading={running} />
+            <ActionCard title="Indexar tudo" description="Envie documentos e execute os índices independentes." icon={FileText} href="/documents" />
           </div>
         </CardContent>
       </Card>

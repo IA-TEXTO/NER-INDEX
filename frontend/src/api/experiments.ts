@@ -1,7 +1,7 @@
-import { searchHybrid, searchNER, searchTFIDF } from "./search";
+import { searchEmbeddings, searchHybrid, searchNER, searchTFIDF } from "./search";
 import type { ExperimentResult, SearchResponse } from "../types";
 
-export type ExperimentMethod = "ner" | "tfidf" | "hybrid";
+export type ExperimentMethod = "ner" | "tfidf" | "hybrid" | "embeddings";
 
 export interface ExperimentExecutionConfig {
   name: string;
@@ -33,6 +33,8 @@ export async function runExperiment(
             response = await searchNER(query, config.topK, config.nerThreshold);
           } else if (method === "tfidf") {
             response = await searchTFIDF(query, config.topK, config.minScore);
+          } else if (method === "embeddings") {
+            response = await searchEmbeddings(query, config.topK, config.minScore);
           } else {
             response = await searchHybrid(
               query,

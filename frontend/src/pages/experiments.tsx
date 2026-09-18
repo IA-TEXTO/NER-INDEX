@@ -65,12 +65,13 @@ const methodLabels: Record<ExperimentMethod, string> = {
   ner: "NER",
   tfidf: "TF-IDF",
   hybrid: "Hybrid",
+  embeddings: "Embeddings",
 };
 
 const defaultConfig: ExperimentConfig = {
   name: "Comparação inicial BertIndex",
   queries: ["João Neiva", "Espírito Santo", "Jan Carlos"],
-  methods: ["ner", "tfidf", "hybrid"],
+  methods: ["ner", "tfidf", "hybrid", "embeddings"],
   topK: 10,
   nerWeight: 0.5,
   tfidfWeight: 0.5,
@@ -298,7 +299,7 @@ export function ExperimentsPage() {
       <PageIntro
         eyebrow="Academic evaluation"
         title="Experimentos"
-        description="Execute comparações reproduzíveis sobre o mesmo corpus, varie pesos e registre os julgamentos de relevância usados nas métricas."
+        description="Compare NER, TF-IDF, Hybrid (somente NER + TF-IDF) e embeddings no mesmo corpus, varie pesos e registre julgamentos de relevância."
         action={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={reset}><RotateCcw size={15} />Resetar</Button>
@@ -317,8 +318,9 @@ export function ExperimentsPage() {
 
               <div>
                 <span className="mb-2 block text-xs font-medium text-muted-foreground">Métodos comparados</span>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["ner", "tfidf", "hybrid"] as ExperimentMethod[]).map((method) => {
+                <p className="mb-2 text-[11px] text-muted-foreground">Embeddings é avaliado separadamente; o Hybrid continua restrito a NER + TF-IDF.</p>
+                <div className="grid grid-cols-4 gap-2">
+                  {(["ner", "tfidf", "hybrid", "embeddings"] as ExperimentMethod[]).map((method) => {
                     const selected = config.methods.includes(method);
                     return <button key={method} type="button" onClick={() => toggleMethod(method)} className={`rounded-lg border px-2 py-2 text-xs transition ${selected ? "border-primary/60 bg-primary/10 text-indigo-200" : "border-border text-muted-foreground hover:bg-accent"}`}><span className="mr-1.5 inline-flex align-middle">{selected ? <Check size={13} /> : "○"}</span>{methodLabels[method]}</button>;
                   })}
@@ -346,7 +348,7 @@ export function ExperimentsPage() {
 
           <div className="grid gap-5 lg:grid-cols-2">
             <Card><CardContent className="p-5"><div className="mb-5 flex items-center justify-between"><div><h2 className="font-semibold">Score médio</h2><p className="mt-1 text-xs text-muted-foreground">Média dos scores retornados por método.</p></div><BarChart3 size={18} className="text-muted-foreground" /></div><div className="h-60"><ResponsiveContainer width="100%" height="100%"><BarChart data={averageData} margin={{ left: -20, right: 10 }}><CartesianGrid strokeDasharray="3 3" stroke="hsl(222 16% 19%)" vertical={false} /><XAxis dataKey="method" tick={{ fill: "hsl(220 10% 62%)", fontSize: 11 }} axisLine={false} tickLine={false} /><YAxis domain={[0, 1]} tick={{ fill: "hsl(220 10% 62%)", fontSize: 11 }} axisLine={false} tickLine={false} /><Tooltip contentStyle={{ background: "hsl(222 20% 10%)", border: "1px solid hsl(222 16% 19%)", borderRadius: 10, color: "#fff" }} /><Bar dataKey="score" fill="#818cf8" radius={[5, 5, 0, 0]} /></BarChart></ResponsiveContainer></div></CardContent></Card>
-            <Card><CardContent className="p-5"><div className="mb-5 flex items-center justify-between"><div><h2 className="font-semibold">Score por consulta</h2><p className="mt-1 text-xs text-muted-foreground">Melhor score recuperado em cada consulta.</p></div><LineChart size={18} className="text-muted-foreground" /></div><div className="h-60"><ResponsiveContainer width="100%" height="100%"><RechartsLineChart data={queryChartData} margin={{ left: -20, right: 10 }}><CartesianGrid strokeDasharray="3 3" stroke="hsl(222 16% 19%)" vertical={false} /><XAxis dataKey="query" tick={{ fill: "hsl(220 10% 62%)", fontSize: 10 }} axisLine={false} tickLine={false} /><YAxis domain={[0, 1]} tick={{ fill: "hsl(220 10% 62%)", fontSize: 11 }} axisLine={false} tickLine={false} /><Tooltip contentStyle={{ background: "hsl(222 20% 10%)", border: "1px solid hsl(222 16% 19%)", borderRadius: 10, color: "#fff" }} />{config.methods.map((method) => <Line key={method} type="monotone" dataKey={methodLabels[method]} stroke={method === "ner" ? "#67e8f9" : method === "tfidf" ? "#a78bfa" : "#fbbf24"} strokeWidth={2} dot={{ r: 3 }} />)}</RechartsLineChart></ResponsiveContainer></div></CardContent></Card>
+            <Card><CardContent className="p-5"><div className="mb-5 flex items-center justify-between"><div><h2 className="font-semibold">Score por consulta</h2><p className="mt-1 text-xs text-muted-foreground">Melhor score recuperado em cada consulta.</p></div><LineChart size={18} className="text-muted-foreground" /></div><div className="h-60"><ResponsiveContainer width="100%" height="100%"><RechartsLineChart data={queryChartData} margin={{ left: -20, right: 10 }}><CartesianGrid strokeDasharray="3 3" stroke="hsl(222 16% 19%)" vertical={false} /><XAxis dataKey="query" tick={{ fill: "hsl(220 10% 62%)", fontSize: 10 }} axisLine={false} tickLine={false} /><YAxis domain={[0, 1]} tick={{ fill: "hsl(220 10% 62%)", fontSize: 11 }} axisLine={false} tickLine={false} /><Tooltip contentStyle={{ background: "hsl(222 20% 10%)", border: "1px solid hsl(222 16% 19%)", borderRadius: 10, color: "#fff" }} />{config.methods.map((method) => <Line key={method} type="monotone" dataKey={methodLabels[method]} stroke={method === "ner" ? "#67e8f9" : method === "tfidf" ? "#a78bfa" : method === "hybrid" ? "#fbbf24" : "#34d399"} strokeWidth={2} dot={{ r: 3 }} />)}</RechartsLineChart></ResponsiveContainer></div></CardContent></Card>
           </div>
         </div>
       </div>
