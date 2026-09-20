@@ -1,5 +1,6 @@
 import { searchEmbeddings, searchHybrid, searchNER, searchTFIDF } from "./search";
 import type { ExperimentResult, SearchResponse } from "../types";
+import { apiRequest } from "./client";
 
 export type ExperimentMethod = "ner" | "tfidf" | "hybrid" | "embeddings";
 
@@ -12,6 +13,47 @@ export interface ExperimentExecutionConfig {
   tfidfWeight: number;
   minScore: number;
   nerThreshold: number;
+}
+
+export interface ExperimentDataset {
+  dataset_id: string;
+  version: number;
+  language: string;
+  domain: string;
+  description: string;
+  recommended_k?: number[];
+  corpus: Array<{
+    document_id: string;
+    title: string;
+    text: string;
+    entities: Array<{ type: string; value: string }>;
+  }>;
+  queries: Array<{
+    query_id: string;
+    text: string;
+    relevant_documents: string[];
+    intent?: string;
+  }>;
+}
+
+export function loadExperimentDataset() {
+  return apiRequest<ExperimentDataset>("/api/experiments/dataset");
+}
+
+export function importExperimentDataset(rebuildEmbeddings = true) {
+  return apiRequest<{
+    status: string;
+    dataset: string;
+    indexed: {
+      documents: number;
+      mentions: number;
+      tfidf_documents: number;
+      embedding_documents: number;
+    };
+  }>("/api/experiments/dataset/import", {
+    method: "POST",
+    body: JSON.stringify({ rebuild_embeddings: rebuildEmbeddings }),
+  });
 }
 
 /**

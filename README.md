@@ -504,6 +504,51 @@ Recall    = documentos relevantes recuperados / documentos relevantes existentes
 F1        = média harmônica entre Precision e Recall
 ```
 
+### Benchmark jurídico-documental
+
+O repositório inclui um benchmark sintético em
+`experiments/datasets/legal_retrieval_benchmark.json`. Ele contém 30 textos
+jurídicos/administrativos em português, com menções anotadas de pessoas e
+locais, além de 24 consultas com os documentos relevantes esperados. O conjunto
+mistura consultas com pessoa e local (NER), correspondência lexical (TF-IDF),
+paráfrases de temas jurídicos (embeddings) e negativos difíceis que compartilham
+local ou vocabulário, mas não são relevantes. Três consultas possuem mais de um
+documento relevante.
+
+O dataset é sintético e serve para validar o pipeline; ele não representa
+orientação jurídica nem um corpus oficial.
+
+Na página **Experimentos**, use **Indexar e carregar benchmark**. O botão
+insere os textos no corpus, cria as menções de entidades, reconstrói o TF-IDF
+e atualiza embeddings antes de preencher as consultas e os julgamentos.
+Também é possível executar a indexação manualmente no serviço da API:
+
+```bash
+docker compose exec api \
+  python3 scripts/import_experiment_dataset.py
+```
+
+Depois, reconstrua o índice de embeddings pela página **Indexação**. Para fazer
+isso durante a importação, use `--rebuild-embeddings`; essa opção pode carregar
+o modelo semântico e consumir mais tempo/memória. O benchmark também fica
+disponível em `GET /api/experiments/dataset`.
+
+### Precision@K
+
+A métrica principal da comparação é calculada no topo do ranking:
+
+```text
+Precision@K = documentos relevantes entre os K primeiros / K
+```
+
+Se um método retornar menos de K documentos por causa de `min_score` ou de um
+threshold, as posições ausentes contam como erros. Isso mantém a comparação
+justa entre NER, TF-IDF, Hybrid e embeddings. A interface mostra também
+Recall@K e F1@K e exporta os valores no CSV/JSON do experimento.
+
+O cálculo determinístico usado pelo backend está em
+`app/services/evaluation_service.py` e possui testes unitários próprios.
+
 Sem ground truth, a interface mostra `—` para as métricas e mantém apenas os scores reais retornados pelos métodos. Isso evita apresentar métricas artificiais.
 
 ## Testes

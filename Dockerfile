@@ -29,6 +29,8 @@ RUN python3 -m pip install --upgrade pip && \
 # Código da aplicação
 COPY app ./app
 COPY tests ./tests
+COPY experiments ./experiments
+COPY scripts ./scripts
 
 # Diretórios utilizados pelo indexador
 RUN mkdir -p \

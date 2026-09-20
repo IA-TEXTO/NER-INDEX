@@ -1,0 +1,223 @@
+{
+  "dataset_id": "bertindex-legal-documental-ptbr-v2",
+  "version": 2,
+  "language": "pt-BR",
+  "domain": "juridico-documental",
+  "description": "Benchmark sintético expandido para comparar NER, TF-IDF, Hybrid e embeddings em documentos jurídicos e administrativos em português.",
+  "annotation_policy": "Um documento é relevante quando contém evidência suficiente para responder à consulta, considerando pessoa, local, ato ou tema jurídico. A relevância é binária para Precision@K.",
+  "recommended_k": [1, 3, 5, 10],
+  "corpus_statistics": {
+    "documents": 30,
+    "queries": 24,
+    "query_types": ["entity", "lexical", "semantic", "multi_relevant"],
+    "hard_negative_policy": "Os documentos compartilham locais, atos processuais ou vocabulário jurídico com as consultas, mas não respondem ao mesmo pedido."
+  },
+  "corpus": [
+    {
+      "document_id": "legal-bench-001",
+      "title": "Petição inicial — regularização fundiária em Vitória",
+      "text": "PETIÇÃO INICIAL. Requerente: Mariana Alves de Souza. Requerido: Município de Vitória. A parte autora requer a regularização fundiária do imóvel situado no bairro Jardim Camburi, Vitória - ES, no Estado do Espírito Santo, com juntada de planta, memorial descritivo e comprovantes de posse. A demanda tramita perante a Vara da Fazenda Pública da Comarca de Vitória.",
+      "entities": [{"type": "PESSOA", "value": "Mariana Alves de Souza"}, {"type": "LOCAL", "value": "Vitória"}, {"type": "LOCAL", "value": "Jardim Camburi"}, {"type": "LOCAL", "value": "Espírito Santo"}]
+    },
+    {
+      "document_id": "legal-bench-002",
+      "title": "Sentença cível — contrato de prestação de serviços",
+      "text": "SENTENÇA. Processo nº 0002147-32.2024.8.08.0024. Autora: Ana Paula Ribeiro. Réu: Construtora Atlântica Ltda. A Vara Cível de Serra reconhece o inadimplemento contratual, fixa indenização por perdas e danos e determina o prazo de quinze dias para cumprimento voluntário da obrigação. Serra, Estado do Espírito Santo.",
+      "entities": [{"type": "PESSOA", "value": "Ana Paula Ribeiro"}, {"type": "LOCAL", "value": "Serra"}, {"type": "LOCAL", "value": "Espírito Santo"}]
+    },
+    {
+      "document_id": "legal-bench-003",
+      "title": "Decisão interlocutória — tutela cautelar",
+      "text": "DECISÃO INTERLOCUTÓRIA. Considerando o risco de dissipação patrimonial, o Juízo da 2ª Vara Cível de Linhares defere tutela cautelar para bloqueio de valores pelo SISBAJUD. A medida alcança as contas de Roberto de Almeida Costa e poderá ser revista após a apresentação da contestação. Linhares - ES, Estado do Espírito Santo.",
+      "entities": [{"type": "PESSOA", "value": "Roberto de Almeida Costa"}, {"type": "LOCAL", "value": "Linhares"}, {"type": "LOCAL", "value": "Espírito Santo"}]
+    },
+    {
+      "document_id": "legal-bench-004",
+      "title": "Ata de audiência — reclamação trabalhista",
+      "text": "ATA DE AUDIÊNCIA. Reclamante: Fernanda Cristina Oliveira. Reclamada: Metalúrgica Capixaba S.A. Na Vara do Trabalho de Vila Velha, foram ouvidas as partes sobre jornada extraordinária, intervalo intrajornada e verbas rescisórias. A próxima audiência foi designada para 18 de novembro, em Vila Velha - Espírito Santo.",
+      "entities": [{"type": "PESSOA", "value": "Fernanda Cristina Oliveira"}, {"type": "LOCAL", "value": "Vila Velha"}, {"type": "LOCAL", "value": "Espírito Santo"}]
+    },
+    {
+      "document_id": "legal-bench-005",
+      "title": "Ação de usucapião — imóvel rural",
+      "text": "AÇÃO DE USUCAPIÃO EXTRAORDINÁRIA. Autor: João Pedro Almeida. O imóvel rural denominado Sítio Boa Esperança está localizado na zona rural de Cariacica, Espírito Santo. A inicial descreve posse mansa e contínua por mais de quinze anos, confrontações, cadeia possessória e pedido de declaração de domínio perante a Vara Cível de Cariacica.",
+      "entities": [{"type": "PESSOA", "value": "João Pedro Almeida"}, {"type": "LOCAL", "value": "Cariacica"}, {"type": "LOCAL", "value": "Espírito Santo"}]
+    },
+    {
+      "document_id": "legal-bench-006",
+      "title": "Auto de infração ambiental — licenciamento",
+      "text": "AUTO DE INFRAÇÃO ADMINISTRATIVO. O Instituto Estadual de Meio Ambiente lavrou auto contra a empresa Verde Norte Engenharia por operar atividade sem licença ambiental no Município de Linhares. A responsável técnica Helena Martins deverá apresentar defesa administrativa no prazo regulamentar. O relatório menciona supressão de vegetação e intervenção em área de preservação permanente.",
+      "entities": [{"type": "PESSOA", "value": "Helena Martins"}, {"type": "LOCAL", "value": "Linhares"}]
+    },
+    {
+      "document_id": "legal-bench-007",
+      "title": "Contestação — relação de consumo",
+      "text": "CONTESTAÇÃO. A empresa Serviços Litorâneos Ltda. sustenta a inexistência de falha na prestação do serviço e impugna o pedido de restituição formulado por Carlos Henrique Mendes. O processo tramita no Juizado Especial Cível de Guarapari. Requer a improcedência dos pedidos e, subsidiariamente, a redução do valor pretendido a título de dano moral.",
+      "entities": [{"type": "PESSOA", "value": "Carlos Henrique Mendes"}, {"type": "LOCAL", "value": "Guarapari"}]
+    },
+    {
+      "document_id": "legal-bench-008",
+      "title": "Agravo de instrumento — cumprimento de obrigação",
+      "text": "AGRAVO DE INSTRUMENTO. Agravante: Patrícia Gomes Ferreira. O recurso, distribuído ao Tribunal de Justiça do Espírito Santo, questiona decisão da Vara da Fazenda Pública de Vitória que determinou o fornecimento de tratamento médico. A recorrente requer efeito suspensivo e sustenta perigo de dano, indicando endereço profissional na cidade de Vitória.",
+      "entities": [{"type": "PESSOA", "value": "Patrícia Gomes Ferreira"}, {"type": "LOCAL", "value": "Vitória"}, {"type": "LOCAL", "value": "Espírito Santo"}]
+    },
+    {
+      "document_id": "legal-bench-009",
+      "title": "Processo administrativo — contratação pública",
+      "text": "PROCESSO ADMINISTRATIVO DE CONTRATAÇÃO. A Comissão Permanente de Licitação do Município de São Mateus analisa a proposta apresentada por Horizonte Obras e Serviços. A servidora Luciana Ferreira registra a habilitação técnica, a regularidade fiscal e o critério de menor preço, com prazo para recurso administrativo pelos licitantes.",
+      "entities": [{"type": "PESSOA", "value": "Luciana Ferreira"}, {"type": "LOCAL", "value": "São Mateus"}]
+    },
+    {
+      "document_id": "legal-bench-010",
+      "title": "Despacho — designação de audiência",
+      "text": "DESPACHO. O Juízo da Vara do Trabalho de Vila Velha designa audiência de instrução no processo movido por Paulo César Nogueira contra Comércio Sul Capixaba Ltda. As partes deverão comparecer pessoalmente, apresentar documentos e indicar testemunhas. Fica registrado que a audiência ocorrerá no fórum trabalhista de Vila Velha.",
+      "entities": [{"type": "PESSOA", "value": "Paulo César Nogueira"}, {"type": "LOCAL", "value": "Vila Velha"}]
+    },
+    {
+      "document_id": "legal-bench-011",
+      "title": "Mandado de segurança — concurso público",
+      "text": "MANDADO DE SEGURANÇA. Impetrante: Daniel Moreira Campos. O candidato pede sua nomeação em concurso público após preterição na ordem classificatória. O processo tramita perante a Vara da Fazenda Pública de Vitória e discute ato praticado pela administração pública no Estado do Espírito Santo.",
+      "entities": [{"type": "PESSOA", "value": "Daniel Moreira Campos"}, {"type": "LOCAL", "value": "Vitória"}, {"type": "LOCAL", "value": "Espírito Santo"}]
+    },
+    {
+      "document_id": "legal-bench-012",
+      "title": "Ação de indenização — acidente de trânsito",
+      "text": "AÇÃO DE INDENIZAÇÃO. Beatriz Helena Ramos requer reparação por danos materiais e morais decorrentes de acidente de trânsito ocorrido na Rodovia Norte-Sul, em Serra. A seguradora contesta a extensão dos danos e a perícia foi designada pela Vara Cível de Serra.",
+      "entities": [{"type": "PESSOA", "value": "Beatriz Helena Ramos"}, {"type": "LOCAL", "value": "Serra"}, {"type": "LOCAL", "value": "Rodovia Norte-Sul"}]
+    },
+    {
+      "document_id": "legal-bench-013",
+      "title": "Inventário e partilha — bens urbanos",
+      "text": "INVENTÁRIO JUDICIAL. Eduardo Lopes Ferreira requer a abertura do inventário de seus pais e a partilha de dois imóveis localizados em Cariacica. A relação de herdeiros, certidões fiscais e avaliação patrimonial foram juntadas ao processo da Vara de Órfãos e Sucessões de Cariacica.",
+      "entities": [{"type": "PESSOA", "value": "Eduardo Lopes Ferreira"}, {"type": "LOCAL", "value": "Cariacica"}]
+    },
+    {
+      "document_id": "legal-bench-014",
+      "title": "Habeas corpus — prisão preventiva",
+      "text": "HABEAS CORPUS. Gustavo Henrique Dias impetra a ação contra decisão que decretou prisão preventiva. A defesa sustenta ausência de fundamentação concreta e pede liberdade provisória ao Tribunal de Justiça, em processo originário da Comarca de Linhares.",
+      "entities": [{"type": "PESSOA", "value": "Gustavo Henrique Dias"}, {"type": "LOCAL", "value": "Linhares"}]
+    },
+    {
+      "document_id": "legal-bench-015",
+      "title": "Ação civil pública — saneamento básico",
+      "text": "AÇÃO CIVIL PÚBLICA. Natália Barbosa Freitas, representante de associação de moradores, requer a expansão da rede de esgoto e o fornecimento regular de água em bairros de Guarapari. O pedido coletivo aponta risco à saúde pública e requer cronograma de obras do Município de Guarapari.",
+      "entities": [{"type": "PESSOA", "value": "Natália Barbosa Freitas"}, {"type": "LOCAL", "value": "Guarapari"}]
+    },
+    {
+      "document_id": "legal-bench-016",
+      "title": "Pregão eletrônico — aquisição de equipamentos",
+      "text": "EDITAL DE PREGÃO ELETRÔNICO. O Município de São Mateus pretende adquirir equipamentos de informática para suas escolas. Ricardo Alves Menezes apresenta pedido de esclarecimento sobre a especificação técnica, o prazo de entrega e o critério de julgamento pelo menor preço.",
+      "entities": [{"type": "PESSOA", "value": "Ricardo Alves Menezes"}, {"type": "LOCAL", "value": "São Mateus"}]
+    },
+    {
+      "document_id": "legal-bench-017",
+      "title": "Execução fiscal — dívida ativa municipal",
+      "text": "EXECUÇÃO FISCAL. O Município de Vila Velha cobra crédito inscrito em dívida ativa contra a empresa Costa Serviços Ltda. Sérgio Rodrigues Lima foi intimado como representante legal para pagar ou garantir a execução no prazo legal, sob pena de penhora de bens.",
+      "entities": [{"type": "PESSOA", "value": "Sérgio Rodrigues Lima"}, {"type": "LOCAL", "value": "Vila Velha"}]
+    },
+    {
+      "document_id": "legal-bench-018",
+      "title": "Embargos de terceiro — penhora de imóvel",
+      "text": "EMBARGOS DE TERCEIRO. Isabela Martins Coelho afirma ser proprietária do imóvel penhorado em execução que tramita na Comarca de Vitória. Requer o levantamento da constrição, apresenta matrícula atualizada e sustenta que não participou da relação contratual discutida no processo.",
+      "entities": [{"type": "PESSOA", "value": "Isabela Martins Coelho"}, {"type": "LOCAL", "value": "Vitória"}]
+    },
+    {
+      "document_id": "legal-bench-019",
+      "title": "Divórcio litigioso — guarda e partilha",
+      "text": "DIVÓRCIO LITIGIOSO. Camila Duarte Nascimento requer a partilha de bens, a regulamentação da convivência e a fixação de alimentos para os filhos. A ação foi distribuída à Vara de Família de Serra e contém relatório psicossocial sobre a rotina familiar.",
+      "entities": [{"type": "PESSOA", "value": "Camila Duarte Nascimento"}, {"type": "LOCAL", "value": "Serra"}]
+    },
+    {
+      "document_id": "legal-bench-020",
+      "title": "Benefício previdenciário — incapacidade laboral",
+      "text": "AÇÃO PREVIDENCIÁRIA. Fábio Augusto Melo requer benefício por incapacidade após acidente de trabalho. O laudo médico judicial será produzido na Comarca de Colatina, onde o segurado reside, e deverá avaliar a possibilidade de reabilitação profissional.",
+      "entities": [{"type": "PESSOA", "value": "Fábio Augusto Melo"}, {"type": "LOCAL", "value": "Colatina"}]
+    },
+    {
+      "document_id": "legal-bench-021",
+      "title": "Reintegração de posse — imóvel rural",
+      "text": "AÇÃO DE REINTEGRAÇÃO DE POSSE. Renata Alves Pires relata ocupação sem autorização de uma propriedade rural situada em Aracruz. A autora apresenta boletim de ocorrência, registro imobiliário e pede liminar de reintegração perante a Vara Cível de Aracruz.",
+      "entities": [{"type": "PESSOA", "value": "Renata Alves Pires"}, {"type": "LOCAL", "value": "Aracruz"}]
+    },
+    {
+      "document_id": "legal-bench-022",
+      "title": "Ação anulatória — multa de trânsito",
+      "text": "AÇÃO ANULATÓRIA. Marcelo Tavares Rocha contesta multa de trânsito aplicada pelo órgão municipal de Viana. A inicial aponta ausência de sinalização adequada e pede a anulação do auto, além da retirada dos pontos lançados na carteira de habilitação.",
+      "entities": [{"type": "PESSOA", "value": "Marcelo Tavares Rocha"}, {"type": "LOCAL", "value": "Viana"}]
+    },
+    {
+      "document_id": "legal-bench-023",
+      "title": "Agravo interno — fornecimento de medicamento",
+      "text": "AGRAVO INTERNO. Júlia Fernanda Castro recorre contra decisão que negou tutela de urgência para fornecimento de medicamento de alto custo. O recurso tramita no Tribunal de Justiça do Espírito Santo e questiona a decisão da Vara da Fazenda Pública de Vitória.",
+      "entities": [{"type": "PESSOA", "value": "Júlia Fernanda Castro"}, {"type": "LOCAL", "value": "Vitória"}, {"type": "LOCAL", "value": "Espírito Santo"}]
+    },
+    {
+      "document_id": "legal-bench-024",
+      "title": "Contrarrazões — auto de infração ambiental",
+      "text": "CONTRARRAZÕES ADMINISTRATIVAS. André Luiz Batista defende a manutenção da licença ambiental de empreendimento situado em Linhares. A manifestação responde a recurso apresentado por associação local e sustenta que as condicionantes foram cumpridas no prazo.",
+      "entities": [{"type": "PESSOA", "value": "André Luiz Batista"}, {"type": "LOCAL", "value": "Linhares"}]
+    },
+    {
+      "document_id": "legal-bench-025",
+      "title": "Ação monitória — cobrança de dívida",
+      "text": "AÇÃO MONITÓRIA. Letícia Moura Teixeira cobra dívida documentada por notas fiscais e mensagens comerciais, embora não exista contrato formal assinado. O pedido foi apresentado na Vara Cível de Cariacica, com requerimento de pagamento no prazo legal.",
+      "entities": [{"type": "PESSOA", "value": "Letícia Moura Teixeira"}, {"type": "LOCAL", "value": "Cariacica"}]
+    },
+    {
+      "document_id": "legal-bench-026",
+      "title": "Auto de infração trabalhista — fiscalização",
+      "text": "AUTO DE INFRAÇÃO TRABALHISTA. Bruno César Fonseca apresenta defesa contra autuação por ausência de registro de jornada em estabelecimento situado em Vila Velha. O processo administrativo discute a validade dos documentos apresentados na fiscalização.",
+      "entities": [{"type": "PESSOA", "value": "Bruno César Fonseca"}, {"type": "LOCAL", "value": "Vila Velha"}]
+    },
+    {
+      "document_id": "legal-bench-027",
+      "title": "Contrato agrário — arrendamento rural",
+      "text": "AÇÃO DE RESCISÃO DE ARRENDAMENTO. Elisa Maria Siqueira pede a rescisão de contrato agrário por falta de pagamento da produção agrícola em propriedade de Domingos Martins. A controvérsia envolve prazo contratual, benfeitorias e retenção de frutos.",
+      "entities": [{"type": "PESSOA", "value": "Elisa Maria Siqueira"}, {"type": "LOCAL", "value": "Domingos Martins"}]
+    },
+    {
+      "document_id": "legal-bench-028",
+      "title": "Processo disciplinar — servidor público",
+      "text": "PROCESSO ADMINISTRATIVO DISCIPLINAR. Thiago Henrique Barros responde a apuração por ausência injustificada ao serviço público. A comissão instalada em Colatina determinou a oitiva de testemunhas e assegurou contraditório e ampla defesa ao servidor.",
+      "entities": [{"type": "PESSOA", "value": "Thiago Henrique Barros"}, {"type": "LOCAL", "value": "Colatina"}]
+    },
+    {
+      "document_id": "legal-bench-029",
+      "title": "Desapropriação — obra pública",
+      "text": "AÇÃO DE DESAPROPRIAÇÃO. Carolina Mendes Paes discute o valor da indenização oferecida pelo Município de Serra para implantação de uma avenida. A perícia de avaliação do imóvel deverá considerar benfeitorias, valorização da área e a imissão provisória na posse.",
+      "entities": [{"type": "PESSOA", "value": "Carolina Mendes Paes"}, {"type": "LOCAL", "value": "Serra"}]
+    },
+    {
+      "document_id": "legal-bench-030",
+      "title": "Ação popular — irregularidade em licitação",
+      "text": "AÇÃO POPULAR. Rafael Nunes Cardoso questiona a contratação realizada pelo Município de São Mateus após licitação que teria restringido a competitividade. O autor pede suspensão do contrato, apresentação dos documentos administrativos e ressarcimento de eventual dano ao erário.",
+      "entities": [{"type": "PESSOA", "value": "Rafael Nunes Cardoso"}, {"type": "LOCAL", "value": "São Mateus"}]
+    }
+  ],
+  "queries": [
+    {"query_id": "q001", "text": "Mariana Alves de Souza regularização fundiária em Vitória", "relevant_documents": ["legal-bench-001"], "intent": "pessoa + local + tema", "query_type": "entity"},
+    {"query_id": "q002", "text": "documentos sobre audiência trabalhista em Vila Velha", "relevant_documents": ["legal-bench-004", "legal-bench-010"], "intent": "local + ato processual", "query_type": "lexical"},
+    {"query_id": "q003", "text": "João Pedro Almeida imóvel rural Cariacica usucapião", "relevant_documents": ["legal-bench-005"], "intent": "pessoa + local + instituto jurídico", "query_type": "entity"},
+    {"query_id": "q004", "text": "prazo para apresentar defesa por operar sem licença ambiental em Linhares", "relevant_documents": ["legal-bench-006"], "intent": "paráfrase temática + local", "query_type": "semantic"},
+    {"query_id": "q005", "text": "bloqueio cautelar de valores por risco de dissipação patrimonial", "relevant_documents": ["legal-bench-003"], "intent": "paráfrase temática de tutela", "query_type": "semantic"},
+    {"query_id": "q006", "text": "contestação e indenização por dano moral em Guarapari", "relevant_documents": ["legal-bench-007"], "intent": "ato processual + local + tema", "query_type": "lexical"},
+    {"query_id": "q007", "text": "recurso contra decisão da Fazenda Pública de Vitória sobre tratamento médico", "relevant_documents": ["legal-bench-008", "legal-bench-023"], "intent": "paráfrase temática + local", "query_type": "multi_relevant"},
+    {"query_id": "q008", "text": "licitação e recurso administrativo em São Mateus", "relevant_documents": ["legal-bench-009", "legal-bench-016", "legal-bench-030"], "intent": "processo administrativo + local", "query_type": "multi_relevant"},
+    {"query_id": "q009", "text": "Ana Paula Ribeiro sentença por inadimplemento contratual em Serra", "relevant_documents": ["legal-bench-002"], "intent": "pessoa + local + tema", "query_type": "entity"},
+    {"query_id": "q010", "text": "tratamento médico e efeito suspensivo no Espírito Santo", "relevant_documents": ["legal-bench-008", "legal-bench-023"], "intent": "tema jurídico + estado", "query_type": "semantic"},
+    {"query_id": "q011", "text": "mandado para nomeação de candidato aprovado em concurso em Vitória", "relevant_documents": ["legal-bench-011"], "intent": "ato constitucional + local", "query_type": "semantic"},
+    {"query_id": "q012", "text": "indenização por colisão de veículo e danos materiais em Serra", "relevant_documents": ["legal-bench-012"], "intent": "paráfrase temática + local", "query_type": "semantic"},
+    {"query_id": "q013", "text": "partilha de herança e inventário de imóveis em Cariacica", "relevant_documents": ["legal-bench-013"], "intent": "instituto sucessório + local", "query_type": "lexical"},
+    {"query_id": "q014", "text": "liberdade provisória contra prisão preventiva em Linhares", "relevant_documents": ["legal-bench-014"], "intent": "paráfrase temática + local", "query_type": "semantic"},
+    {"query_id": "q015", "text": "ação coletiva para melhorar rede de água e esgoto em Guarapari", "relevant_documents": ["legal-bench-015"], "intent": "paráfrase temática + local", "query_type": "semantic"},
+    {"query_id": "q016", "text": "pregão para compra de computadores e equipamentos escolares em São Mateus", "relevant_documents": ["legal-bench-016"], "intent": "licitação + objeto + local", "query_type": "lexical"},
+    {"query_id": "q017", "text": "cobrança de dívida tributária inscrita em dívida ativa em Vila Velha", "relevant_documents": ["legal-bench-017"], "intent": "paráfrase temática + local", "query_type": "semantic"},
+    {"query_id": "q018", "text": "terceiro proprietário quer retirar penhora de imóvel em Vitória", "relevant_documents": ["legal-bench-018"], "intent": "paráfrase temática + local", "query_type": "semantic"},
+    {"query_id": "q019", "text": "divórcio com partilha de bens e guarda dos filhos em Serra", "relevant_documents": ["legal-bench-019"], "intent": "direito de família + local", "query_type": "lexical"},
+    {"query_id": "q020", "text": "benefício por incapacidade e perícia médica em Colatina", "relevant_documents": ["legal-bench-020"], "intent": "previdenciário + local", "query_type": "lexical"},
+    {"query_id": "q021", "text": "retomada judicial de propriedade ocupada sem autorização em Aracruz", "relevant_documents": ["legal-bench-021"], "intent": "paráfrase temática + local", "query_type": "semantic"},
+    {"query_id": "q022", "text": "cancelamento de multa e pontos na carteira em Viana", "relevant_documents": ["legal-bench-022"], "intent": "paráfrase temática + local", "query_type": "semantic"},
+    {"query_id": "q023", "text": "tutela urgente para medicamento de alto custo em Vitória", "relevant_documents": ["legal-bench-008", "legal-bench-023"], "intent": "tema médico + local", "query_type": "multi_relevant"},
+    {"query_id": "q024", "text": "rescisão de arrendamento rural por falta de pagamento da produção em Domingos Martins", "relevant_documents": ["legal-bench-027"], "intent": "contrato agrário + local", "query_type": "semantic"}
+  ]
+}
