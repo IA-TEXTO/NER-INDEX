@@ -30,6 +30,7 @@ RUN python3 -m pip install --upgrade pip && \
 COPY app ./app
 COPY tests ./tests
 COPY experiments ./experiments
+COPY reports ./reports
 COPY scripts ./scripts
 
 # Diretórios utilizados pelo indexador

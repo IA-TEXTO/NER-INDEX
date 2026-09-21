@@ -3,7 +3,10 @@ services:
     build: .
     container_name: ner-indexer-api
     env_file: [.env]
-    volumes: [./data:/app/data]
+    volumes:
+      - ./data:/app/data
+      - ./experiments:/app/experiments
+      - ./reports:/app/reports
     ports: ["8008:8000"]
     depends_on:
       postgres:

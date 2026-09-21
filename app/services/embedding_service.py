@@ -47,6 +47,11 @@ class EmbeddingService:
         self.device = os.getenv("EMBEDDING_DEVICE", "cpu")
         self._model = model
         self._lock = threading.RLock()
+        # SentenceTransformer is lazily loaded by search requests. The
+        # Experiments page can issue several embedding searches concurrently;
+        # without a dedicated lock, two constructors can race while the
+        # Transformers model is still on the meta device.
+        self._model_lock = threading.RLock()
         self._matrix: np.ndarray | None = None
         self._document_ids: list[int] = []
         self._corpus_signature: str | None = None
@@ -87,29 +92,34 @@ class EmbeddingService:
         return prefix + content[start:end].strip() + suffix
 
     def _get_model(self):
-        if self._model is None:
-            try:
-                from sentence_transformers import SentenceTransformer
-            except ImportError as exc:
-                raise RuntimeError(
-                    "sentence-transformers não está instalado no backend."
-                ) from exc
+        with self._model_lock:
+            if self._model is None:
+                try:
+                    from sentence_transformers import SentenceTransformer
+                except ImportError as exc:
+                    raise RuntimeError(
+                        "sentence-transformers não está instalado no backend."
+                    ) from exc
 
-            logger.info("Loading embedding model: %s", self.model_name)
-            self._model = SentenceTransformer(self.model_name, device=self.device)
-            logger.info("Embedding model loaded: %s", self.model_name)
-        return self._model
+                logger.info("Loading embedding model: %s", self.model_name)
+                self._model = SentenceTransformer(self.model_name, device=self.device)
+                logger.info("Embedding model loaded: %s", self.model_name)
+            return self._model
 
     def _encode(self, texts: list[str]) -> np.ndarray:
         if not texts:
             return np.empty((0, 0), dtype=np.float32)
 
-        vectors = self._get_model().encode(
-            texts,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-            show_progress_bar=False,
-        )
+        # Encoding is also serialized. Apart from initialization, some
+        # Transformers modules mutate internal buffers during inference and
+        # are not safe to enter concurrently from multiple API requests.
+        with self._model_lock:
+            vectors = self._get_model().encode(
+                texts,
+                convert_to_numpy=True,
+                normalize_embeddings=True,
+                show_progress_bar=False,
+            )
         matrix = np.asarray(vectors, dtype=np.float32)
         if matrix.ndim == 1:
             matrix = matrix.reshape(1, -1)

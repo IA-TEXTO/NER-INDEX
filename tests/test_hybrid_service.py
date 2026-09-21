@@ -51,6 +51,22 @@ class HybridSearchServiceTests(unittest.TestCase):
         self.assertEqual(results[0]["document_id"], "doc-a")
         self.assertEqual(results[0]["score"], 0.8)
 
+    def test_zero_weight_source_cannot_break_ties_in_active_source(self):
+        tfidf = [
+            {"document_id": "zeta", "score": 0.9, "rank": 1},
+            {"document_id": "alpha", "score": 0.1, "rank": 2},
+        ]
+        ner = [
+            {"id": "zeta", "score": 1.0, "rank": 1},
+            {"id": "alpha", "score": 1.0, "rank": 2},
+        ]
+
+        ner_only = HybridSearchService.fuse(tfidf, ner, tfidf_weight=0.0, ner_weight=1.0)
+        tfidf_only = HybridSearchService.fuse(tfidf, ner, tfidf_weight=1.0, ner_weight=0.0)
+
+        self.assertEqual([item["document_id"] for item in ner_only], ["alpha", "zeta"])
+        self.assertEqual([item["document_id"] for item in tfidf_only], ["zeta", "alpha"])
+
 
 if __name__ == "__main__":
     unittest.main()

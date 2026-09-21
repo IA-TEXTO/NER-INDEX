@@ -1,5 +1,8 @@
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,6 +34,24 @@ class FakeEmbeddingModel:
             else:
                 vectors.append([0.7, 0.7])
         return np.asarray(vectors, dtype=np.float32)
+
+
+class ConcurrentFakeEmbeddingModel(FakeEmbeddingModel):
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.active = 0
+        self.max_active = 0
+
+    def encode(self, texts, **kwargs):
+        with self._lock:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        try:
+            time.sleep(0.01)
+            return super().encode(texts, **kwargs)
+        finally:
+            with self._lock:
+                self.active -= 1
 
 
 class EmbeddingServiceTests(unittest.TestCase):
@@ -72,6 +93,20 @@ class EmbeddingServiceTests(unittest.TestCase):
 
     def test_unknown_query_can_be_filtered_by_threshold(self):
         self.assertEqual(self.service.search("termo inexistente", min_score=0.99), [])
+
+    def test_concurrent_queries_share_one_safe_encode_section(self):
+        model = ConcurrentFakeEmbeddingModel()
+        service = EmbeddingService(
+            Path(self.temp_dir.name) / "concurrent",
+            model_name="test/concurrent-embedding-model",
+            model=model,
+        )
+        service.rebuild_from_documents(self.documents)
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            list(executor.map(service.search, ["João Neiva"] * 4))
+
+        self.assertEqual(model.max_active, 1)
 
 
 if __name__ == "__main__":

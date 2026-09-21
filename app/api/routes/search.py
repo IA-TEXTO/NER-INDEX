@@ -12,6 +12,7 @@ from app.db.models import (
 )
 from app.services.entity_normalizer import EntityNormalizer
 from app.services.ner_client import NERClient
+from app.services.ner_query_service import extract_query_terms
 from app.services.tfidf_service import TfidfService
 
 router = APIRouter(
@@ -32,19 +33,9 @@ async def search_free_text(
     threshold: float = Query(90.0, description="Score mínimo para fuzzy match (0-100)"),
     db: Session = Depends(get_db),
 ):
-    # 1. Passa o texto corrido pelo NER para extrair as entidades.
-    ner_result = await ner_client.extract_entities(query)
-    entities_from_ner = ner_result.get("entidades", {})
-
-    search_terms = []
-    for ent_type, values in entities_from_ner.items():
-        for data in values:
-            value = data.get("entidade")
-            if value and value not in search_terms:
-                search_terms.append(value)
-
-    if not search_terms:
-        search_terms.append(query)
+    # 1. Passa o texto pelo NER; usa o mesmo fallback explícito do benchmark
+    # quando o modelo remoto não reconhece um nome dentro de uma pergunta.
+    search_terms, _ = await extract_query_terms(query, ner_client)
 
     candidates = db.execute(select(Entity)).scalars().all()
 

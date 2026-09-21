@@ -48,13 +48,30 @@ export function SearchPage() {
 
   function updateNerWeight(value: number) {
     const nerWeight = Math.round(value * 100) / 100;
+    if (submittedQuery && method === "hybrid") setResult(null);
     setConfig((current) => ({ ...current, nerWeight, tfidfWeight: Math.round((1 - nerWeight) * 100) / 100 }));
   }
 
   function updateTfidfWeight(value: number) {
     const tfidfWeight = Math.round(value * 100) / 100;
+    if (submittedQuery && method === "hybrid") setResult(null);
     setConfig((current) => ({ ...current, tfidfWeight, nerWeight: Math.round((1 - tfidfWeight) * 100) / 100 }));
   }
+
+  // Reexecute the active hybrid query after the slider settles. Without this,
+  // only the displayed formula changed while the previous API response stayed
+  // on screen, making it appear that the weights had no effect.
+  useEffect(() => {
+    if (!submittedQuery || method !== "hybrid") return;
+    const timer = window.setTimeout(() => {
+      search.mutateAsync({ query: submittedQuery, method, config })
+        .then(setResult)
+        .catch(() => {
+          // The mutation already exposes the error state rendered below.
+        });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [config.nerWeight, config.tfidfWeight]);
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
@@ -109,7 +126,7 @@ export function SearchPage() {
             <Card className="mb-5">
               <CardContent className="p-5">
                 <div className="mb-5 flex items-center justify-between">
-                  <div className="flex items-center gap-3"><div className="rounded-lg bg-indigo-400/10 p-2 text-indigo-300"><SlidersHorizontal size={17} /></div><div><div className="text-sm font-semibold">Configuração da busca híbrida</div><div className="text-xs text-muted-foreground">Os pesos somam obrigatoriamente 1.0.</div></div></div>
+                  <div className="flex items-center gap-3"><div className="rounded-lg bg-indigo-400/10 p-2 text-indigo-300"><SlidersHorizontal size={17} /></div><div><div className="text-sm font-semibold">Configuração da busca híbrida</div><div className="text-xs text-muted-foreground">Os pesos somam obrigatoriamente 1.0. A busca é reexecutada após alterar um slider.</div></div></div>
                   <button className="text-xs text-indigo-300 hover:text-indigo-200" onClick={() => setConfig((current) => ({ ...current, nerWeight: 0.5, tfidfWeight: 0.5 }))}>Restaurar pesos</button>
                 </div>
                 <div className="grid gap-6 md:grid-cols-2">

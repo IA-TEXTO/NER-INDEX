@@ -11,8 +11,13 @@ export interface ExperimentExecutionConfig {
   topK: number;
   nerWeight: number;
   tfidfWeight: number;
+  // Experiments keep score-zero candidates until the ranking is cut at K;
+  // this reproduces the archived benchmark protocol without a retrieval
+  // threshold hiding potentially relevant documents.
   minScore: number;
   nerThreshold: number;
+  /** Optional common pool used to make archived benchmark comparisons fair. */
+  candidateDocumentIds?: string[];
 }
 
 export interface ExperimentDataset {
@@ -36,6 +41,49 @@ export interface ExperimentDataset {
   }>;
 }
 
+export interface ArchivedExperimentRun {
+  id: string;
+  date?: string;
+  time?: string;
+  dataset: string;
+  top_k?: number;
+  queries: number;
+  qrels: number;
+  candidate_pool_size: number;
+  ner_comparable: boolean;
+  metrics: Record<string, Record<string, Record<string, number>>>;
+  sweep?: {
+    best?: Record<string, { ner_weight: number; tfidf_weight: number; value: number }>;
+    weights?: Array<{
+      ner_weight: number;
+      tfidf_weight: number;
+      metrics: Record<string, Record<string, number>>;
+    }>;
+  };
+  metadata?: Record<string, unknown>;
+  selection?: Record<string, unknown>;
+  queries_data?: Array<{ query_id: string; text: string }>;
+  qrels_data?: Array<{ query_id: string; document_id: string; score: number }>;
+  per_query?: Array<Record<string, unknown>>;
+  report?: string | null;
+  activation?: {
+    status: string;
+    dataset?: string;
+    indexes?: Record<string, unknown>;
+  };
+}
+
+export function listArchivedExperimentRuns() {
+  return apiRequest<{ runs: ArchivedExperimentRun[] }>("/api/experiments/runs");
+}
+
+export function importArchivedExperimentRun(runId: string, activate = true) {
+  return apiRequest<ArchivedExperimentRun>("/api/experiments/runs/import", {
+    method: "POST",
+    body: JSON.stringify({ run_id: runId, activate }),
+  });
+}
+
 export function loadExperimentDataset() {
   return apiRequest<ExperimentDataset>("/api/experiments/dataset");
 }
@@ -56,6 +104,27 @@ export function importExperimentDataset(rebuildEmbeddings = true) {
   });
 }
 
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  worker: (item: T) => Promise<R>,
+  concurrency = 3,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIndex = 0;
+  const runWorker = async () => {
+    while (true) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index]);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, Math.max(items.length, 1)) }, runWorker),
+  );
+  return results;
+}
+
 /**
  * Executa buscas reais contra a API. Cada método permanece identificado para
  * comparar a mesma consulta sem misturar scores de estratégias diferentes.
@@ -64,51 +133,68 @@ export async function runExperiment(
   config: ExperimentExecutionConfig,
 ): Promise<ExperimentResult[]> {
   const queries = config.queries.map((query) => query.trim()).filter(Boolean);
+  const candidateIds = config.candidateDocumentIds?.map(String);
+  const candidateSet = candidateIds?.length ? new Set(candidateIds) : undefined;
+  const requestTopK = candidateSet ? candidateSet.size : config.topK;
 
-  const batches = await Promise.all(
-    queries.map(async (query) => {
+  // A full benchmark can contain dozens of queries. Running every query and
+  // every method at once overloads the remote NER service and makes the
+  // embedding model initialize under avoidable pressure. Three query batches
+  // at a time still keeps the UI responsive while preserving every result.
+  const batches = await mapWithConcurrency(
+    queries,
+    async (query) => {
       const responses = await Promise.all(
         config.methods.map(async (method) => {
-          let response: SearchResponse;
+          try {
+            let response: SearchResponse;
 
-          if (method === "ner") {
-            response = await searchNER(query, config.topK, config.nerThreshold);
-          } else if (method === "tfidf") {
-            response = await searchTFIDF(query, config.topK, config.minScore);
-          } else if (method === "embeddings") {
-            response = await searchEmbeddings(query, config.topK, config.minScore);
-          } else {
-            response = await searchHybrid(
-              query,
-              config.topK,
-              config.nerWeight,
-              config.tfidfWeight,
-              config.minScore,
-              config.nerThreshold,
-            );
+            if (method === "ner") {
+              response = await searchNER(query, requestTopK, config.nerThreshold);
+            } else if (method === "tfidf") {
+              response = await searchTFIDF(query, requestTopK, config.minScore);
+            } else if (method === "embeddings") {
+              response = await searchEmbeddings(query, requestTopK, config.minScore);
+            } else {
+              response = await searchHybrid(
+                query,
+                requestTopK,
+                config.nerWeight,
+                config.tfidfWeight,
+                config.minScore,
+                config.nerThreshold,
+              );
+            }
+
+            return { method, response };
+          } catch (exception) {
+            const message = exception instanceof Error ? exception.message : String(exception);
+            throw new Error(`Consulta "${query}" — método ${method}: ${message}`);
           }
-
-          return { method, response };
         }),
       );
 
       return responses.flatMap(({ method, response }) =>
-        response.results.map((result, index) => ({
+        response.results
+          .filter((result) => !candidateSet || candidateSet.has(result.documentId))
+          .slice(0, config.topK)
+          .map((result, index) => ({
           query,
           method,
           nerWeight: method === "hybrid" ? config.nerWeight : undefined,
           tfidfWeight: method === "hybrid" ? config.tfidfWeight : undefined,
           documentId: result.documentId,
           documentTitle: result.documentTitle,
-          rank: result.rank ?? index + 1,
+          rank: index + 1,
           score: result.score,
           nerScore: result.nerScore,
           tfidfScore: result.tfidfScore,
           snippet: result.snippet,
           source: result.source,
-        })),
+          })),
       );
-    }),
+    },
+    3,
   );
 
   return batches.flat();

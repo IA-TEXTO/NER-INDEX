@@ -82,6 +82,7 @@ class HybridSearchService:
         for item in by_document.values():
             tfidf_contribution = normalized_tfidf_weight * item["tfidf_score"]
             ner_contribution = normalized_ner_weight * item["ner_score"]
+            weighted_score = tfidf_contribution + ner_contribution
             item["score"] = round(tfidf_contribution + ner_contribution, 4)
             item["tfidf_contribution"] = round(tfidf_contribution, 4)
             item["ner_contribution"] = round(ner_contribution, 4)
@@ -102,18 +103,23 @@ class HybridSearchService:
                     f'{item["ner_score"]:.4f}'
                 ),
             }
+            # Keep the unrounded value for ranking. The tie-break must not
+            # reintroduce a disabled source (for example TF-IDF when its
+            # weight is zero), otherwise changing weights can appear to have
+            # no effect on the returned order.
+            item["_weighted_score"] = weighted_score
             ranked.append(item)
 
         ranked.sort(
             key=lambda item: (
-                -item["score"],
-                -(item["tfidf_score"] + item["ner_score"]),
+                -item["_weighted_score"],
                 item["document_id"],
             )
         )
 
         for rank, item in enumerate(ranked[:top_k], start=1):
             item["rank"] = rank
+            item.pop("_weighted_score", None)
 
         return ranked[:top_k]
 
