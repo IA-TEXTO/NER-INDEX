@@ -551,6 +551,28 @@ O cálculo determinístico usado pelo backend está em
 
 Sem ground truth, a interface mostra `—` para as métricas e mantém apenas os scores reais retornados pelos métodos. Isso evita apresentar métricas artificiais.
 
+
+### Arquivamento por data
+
+Os resultados de cada execução são separados pela data do experimento:
+
+```text
+experiments/runs/AAAA-MM-DD/
+reports/AAAA-MM-DD/
+```
+
+Os arquivos brutos, tabelas e varreduras ficam em `experiments/runs/`. O
+relatório interpretativo fica em `reports/`. Para preparar as pastas de uma
+nova execução:
+
+```bash
+python3 scripts/create_experiment_run.py
+```
+
+O benchmark executado em 21/09/2026 está documentado em
+`reports/2026-09-21/relatorio.md` e seus artefatos estão em
+`experiments/runs/2026-09-21/`.
+
 ## Testes
 
 Os testes do backend devem ser executados dentro do container:
