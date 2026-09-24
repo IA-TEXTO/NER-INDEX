@@ -302,7 +302,18 @@ function Charts({ summary, sweep, archivedRun, results, queries, judgments, topK
   ];
   const pAtKData = [1, 3, 5, 10].map((k) => ({
     k: `@${k}`,
-    ...Object.fromEntries(METHODS.map((method) => [LABELS[method], Number(archivedRun?.metrics?.[method]?.[String(k)]?.precision_at_k || 0)])),
+    ...Object.fromEntries(METHODS.map((method) => {
+      if (hasRecalculated) {
+        const values = queries.map((query) => metricsFor(
+          results.filter((row) => row.method === method && row.query === query),
+          judgments.find((item) => item.query === normalized(query))?.relevant,
+          k,
+        ).precision);
+        const precision = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+        return [LABELS[method], precision];
+      }
+      return [LABELS[method], Number(archivedRun?.metrics?.[method]?.[String(k)]?.precision_at_k || 0)];
+    })),
   }));
   const liveQueryData = queries.slice(0, 40).map((query, index) => ({
     query: `Q${index + 1}`,
@@ -329,7 +340,7 @@ function Charts({ summary, sweep, archivedRun, results, queries, judgments, topK
   return <div className="grid gap-5 lg:grid-cols-2">
     <ChartCard title="Métricas médias" description={`Precision, Recall, F1 e nDCG do ${dataSource}.`} icon={<BarChart3 size={17} />}><BarChart data={barData} margin={{ left: -20, right: 10 }}><Grid /><XAxis dataKey="method" /><YAxis domain={[0, 1]} /><Tooltip contentStyle={tooltipStyle} /><Legend /><Bar dataKey="precision" name="Precision" fill="#818cf8" /><Bar dataKey="recall" name="Recall" fill="#34d399" /><Bar dataKey="f1" name="F1" fill="#fbbf24" /><Bar dataKey="ndcg" name="nDCG" fill="#22d3ee" /></BarChart></ChartCard>
     <ChartCard title="Perfil dos métodos" description="Visão radar das quatro métricas na mesma escala." icon={<Gauge size={17} />}><RadarChart data={radarData}><PolarGrid stroke="hsl(222 16% 25%)" /><PolarAngleAxis dataKey="metric" tick={{ fill: "hsl(220 10% 72%)", fontSize: 11 }} /><PolarRadiusAxis domain={[0, 1]} tick={false} axisLine={false} /><Tooltip contentStyle={tooltipStyle} />{METHODS.map((method) => <Radar key={method} dataKey={LABELS[method]} stroke={colors[LABELS[method]]} fill={colors[LABELS[method]]} fillOpacity={0.08} />)}<Legend /></RadarChart></ChartCard>
-    <ChartCard title="Precision por profundidade" description="P@1, P@3, P@5 e P@10 da execução arquivada." icon={<TrendingUp size={17} />} empty={!archivedRun}><LineChart data={pAtKData} margin={{ left: -20, right: 10 }}><Grid /><XAxis dataKey="k" /><YAxis domain={[0, 1]} /><Tooltip contentStyle={tooltipStyle} /><Legend />{METHODS.map((method) => <Line key={method} type="monotone" dataKey={LABELS[method]} stroke={colors[LABELS[method]]} strokeWidth={2} dot={{ r: 3 }} />)}</LineChart></ChartCard>
+    <ChartCard title="Precision por profundidade" description={`P@1, P@3, P@5 e P@10 do ${hasRecalculated ? "run atual" : "experimento salvo"}.`} icon={<TrendingUp size={17} />} empty={!archivedRun && !hasRecalculated}><LineChart data={pAtKData} margin={{ left: -20, right: 10 }}><Grid /><XAxis dataKey="k" /><YAxis domain={[0, 1]} /><Tooltip contentStyle={tooltipStyle} /><Legend />{METHODS.map((method) => <Line key={method} type="monotone" dataKey={LABELS[method]} stroke={colors[LABELS[method]]} strokeWidth={2} dot={{ r: 3 }} />)}</LineChart></ChartCard>
     <ChartCard title="Efeito dos pesos" description="Desempenho do Hybrid conforme o peso NER varia." icon={<SlidersHorizontal size={17} />} empty={!sweep.length}><LineChart data={sweep} margin={{ left: -20, right: 10 }}><Grid /><XAxis dataKey="nerWeight" tickFormatter={(value) => Number(value).toFixed(1)} /><YAxis domain={[0, 1]} /><Tooltip contentStyle={tooltipStyle} /><Legend /><Line type="monotone" dataKey="precision" name="P@K" stroke="#818cf8" strokeWidth={2} dot={{ r: 3 }} /><Line type="monotone" dataKey="recall" name="Recall" stroke="#34d399" strokeWidth={2} dot={{ r: 3 }} /><Line type="monotone" dataKey="f1" name="F1" stroke="#fbbf24" strokeWidth={2} dot={{ r: 3 }} /><Line type="monotone" dataKey="ndcg" name="nDCG" stroke="#22d3ee" strokeWidth={2} dot={{ r: 3 }} /></LineChart></ChartCard>
     <ChartCard title="nDCG por consulta" description="Até 40 consultas; usa dados salvos quando não houver uma nova execução." icon={<TrendingUp size={17} />} empty={!queryData.length}><LineChart data={queryData} margin={{ left: -20, right: 10 }}><Grid /><XAxis dataKey="query" interval="preserveStartEnd" /><YAxis domain={[0, 1]} /><Tooltip contentStyle={tooltipStyle} /><Legend />{METHODS.map((method) => <Line key={method} type="monotone" dataKey={LABELS[method]} stroke={colors[LABELS[method]]} strokeWidth={2} dot={false} />)}</LineChart></ChartCard>
     <ChartCard title="Distribuição de scores" description="Quantidade de resultados em cada faixa de score do run recalculado." icon={<BarChart3 size={17} />} empty={!results.length}><AreaChart data={scoreBins} margin={{ left: -20, right: 10 }}><Grid /><XAxis dataKey="range" /><YAxis allowDecimals={false} /><Tooltip contentStyle={tooltipStyle} /><Legend />{METHODS.map((method) => <Area key={method} type="monotone" dataKey={LABELS[method]} stackId="scores" stroke={colors[LABELS[method]]} fill={colors[LABELS[method]]} fillOpacity={0.32} />)}</AreaChart></ChartCard>
