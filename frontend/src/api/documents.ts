@@ -16,7 +16,7 @@ interface RawDocumentListResponse {
     title: string;
     status?: "indexed" | "processing" | "error";
     ner_indexed?: boolean;
-    tfidf_indexed?: boolean;
+    bm25_indexed?: boolean;
     embeddings_indexed?: boolean;
     created_at?: string;
   }>;
@@ -45,7 +45,7 @@ export async function listDocuments(
       title: document.title,
       status: document.status,
       nerIndexed: document.ner_indexed,
-      tfidfIndexed: document.tfidf_indexed,
+      bm25Indexed: document.bm25_indexed,
       embeddingsIndexed: document.embeddings_indexed,
       createdAt: document.created_at,
     })),

@@ -45,6 +45,16 @@ async def extract_query_terms(
     query: str,
     client: NERClient | None = None,
 ) -> tuple[list[str], str | None]:
+    """Compatibility wrapper returning only the textual query entities."""
+
+    entities, error = await extract_query_entities(query, client)
+    return [str(entity["text"]) for entity in entities], error
+
+
+async def extract_query_entities(
+    query: str,
+    client: NERClient | None = None,
+) -> tuple[list[dict[str, str | None]], str | None]:
     """Use remote NER first and the explicit-name fallback consistently.
 
     The fallback does not alter document NER indexing or entity normalization;
@@ -55,14 +65,18 @@ async def extract_query_terms(
     ner_client = client or NERClient()
     try:
         result: dict[str, Any] = await ner_client.extract_entities(query)
-        terms: list[str] = []
-        for values in result.get("entidades", {}).values():
+        entities: list[dict[str, str | None]] = []
+        for label, values in result.get("entidades", {}).items():
             for item in values or []:
                 value = str(item.get("entidade") or "").strip()
-                if value and value not in terms:
-                    terms.append(value)
-        if terms:
-            return terms, None
-        return fallback_query_terms(query), None
+                entity = {"text": value, "label": str(label).strip().upper() or None}
+                if value and entity not in entities:
+                    entities.append(entity)
+        if entities:
+            return entities, None
+        return [{"text": term, "label": None} for term in fallback_query_terms(query)], None
     except Exception as exc:
-        return fallback_query_terms(query), f"{type(exc).__name__}: {exc}"
+        return (
+            [{"text": term, "label": None} for term in fallback_query_terms(query)],
+            f"{type(exc).__name__}: {exc}",
+        )

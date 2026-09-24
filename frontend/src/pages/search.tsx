@@ -14,8 +14,8 @@ import { Badge } from "../components/ui/badge";
 
 const methods: Array<{ id: RetrievalMethod; label: string; description: string }> = [
   { id: "ner", label: "NER", description: "Entidades" },
-  { id: "tfidf", label: "TF-IDF", description: "Lexical" },
-  { id: "hybrid", label: "Híbrido", description: "NER + TF-IDF" },
+  { id: "bm25", label: "BM25", description: "Lexical" },
+  { id: "hybrid", label: "Híbrido", description: "NER + BM25" },
   { id: "embeddings", label: "Embeddings", description: "Semântico" },
   { id: "separate", label: "Comparar", description: "Dois rankings" },
 ];
@@ -27,9 +27,9 @@ export function SearchPage() {
   const [result, setResult] = useState<SearchResponse | SeparateSearchResponse | null>(null);
   const [config, setConfig] = useState<HybridConfig>({
     nerWeight: 0.5,
-    tfidfWeight: 0.5,
+    bm25Weight: 0.5,
     topK: 10,
-    minScore: 0.05,
+    minScore: 0,
     nerThreshold: 90,
   });
   const inputRef = useRef<HTMLInputElement>(null);
@@ -49,13 +49,13 @@ export function SearchPage() {
   function updateNerWeight(value: number) {
     const nerWeight = Math.round(value * 100) / 100;
     if (submittedQuery && method === "hybrid") setResult(null);
-    setConfig((current) => ({ ...current, nerWeight, tfidfWeight: Math.round((1 - nerWeight) * 100) / 100 }));
+    setConfig((current) => ({ ...current, nerWeight, bm25Weight: Math.round((1 - nerWeight) * 100) / 100 }));
   }
 
-  function updateTfidfWeight(value: number) {
-    const tfidfWeight = Math.round(value * 100) / 100;
+  function updateBM25Weight(value: number) {
+    const bm25Weight = Math.round(value * 100) / 100;
     if (submittedQuery && method === "hybrid") setResult(null);
-    setConfig((current) => ({ ...current, tfidfWeight, nerWeight: Math.round((1 - tfidfWeight) * 100) / 100 }));
+    setConfig((current) => ({ ...current, bm25Weight, nerWeight: Math.round((1 - bm25Weight) * 100) / 100 }));
   }
 
   // Reexecute the active hybrid query after the slider settles. Without this,
@@ -71,7 +71,7 @@ export function SearchPage() {
         });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [config.nerWeight, config.tfidfWeight]);
+  }, [config.nerWeight, config.bm25Weight]);
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
@@ -90,7 +90,7 @@ export function SearchPage() {
       <PageIntro
         eyebrow="Retrieval workspace"
         title="Pesquisar documentos"
-        description="Execute NER, TF-IDF, embeddings, o Hybrid explicável ou compare os rankings NER/TF-IDF simultaneamente."
+        description="Execute NER, BM25, embeddings, o Hybrid explicável ou compare os rankings NER/BM25 simultaneamente."
         action={<Badge variant="muted"><Keyboard size={13} /> Ctrl + K</Badge>}
       />
 
@@ -127,13 +127,13 @@ export function SearchPage() {
               <CardContent className="p-5">
                 <div className="mb-5 flex items-center justify-between">
                   <div className="flex items-center gap-3"><div className="rounded-lg bg-indigo-400/10 p-2 text-indigo-300"><SlidersHorizontal size={17} /></div><div><div className="text-sm font-semibold">Configuração da busca híbrida</div><div className="text-xs text-muted-foreground">Os pesos somam obrigatoriamente 1.0. A busca é reexecutada após alterar um slider.</div></div></div>
-                  <button className="text-xs text-indigo-300 hover:text-indigo-200" onClick={() => setConfig((current) => ({ ...current, nerWeight: 0.5, tfidfWeight: 0.5 }))}>Restaurar pesos</button>
+                  <button className="text-xs text-indigo-300 hover:text-indigo-200" onClick={() => setConfig((current) => ({ ...current, nerWeight: 0.5, bm25Weight: 0.5 }))}>Restaurar pesos</button>
                 </div>
                 <div className="grid gap-6 md:grid-cols-2">
                   <WeightControl label="Peso NER" value={config.nerWeight} color="bg-cyan-400" onChange={updateNerWeight} />
-                  <WeightControl label="Peso TF-IDF" value={config.tfidfWeight} color="bg-violet-400" onChange={updateTfidfWeight} />
+                  <WeightControl label="Peso BM25" value={config.bm25Weight} color="bg-violet-400" onChange={updateBM25Weight} />
                 </div>
-                <div className="mt-5 rounded-lg border border-border bg-background/40 p-3 text-center font-mono text-xs text-muted-foreground">Hybrid Score = <span className="text-cyan-300">{config.nerWeight.toFixed(2)} × NER</span> + <span className="text-violet-300">{config.tfidfWeight.toFixed(2)} × TF-IDF</span></div>
+                <div className="mt-5 rounded-lg border border-border bg-background/40 p-3 text-center font-mono text-xs text-muted-foreground">Hybrid Score = <span className="text-cyan-300">{config.nerWeight.toFixed(2)} × NER</span> + <span className="text-violet-300">{config.bm25Weight.toFixed(2)} × BM25</span></div>
               </CardContent>
             </Card>
           )}
@@ -152,7 +152,7 @@ export function SearchPage() {
           {!search.isPending && !search.isError && submittedQuery && separate && (
             <div className="grid gap-5 lg:grid-cols-2">
               <ResultColumn title="NER / Entity Search" color="text-cyan-300" results={separate.ner.results} query={submittedQuery} />
-              <ResultColumn title="TF-IDF / Lexical" color="text-violet-300" results={separate.tfidf.results} query={submittedQuery} />
+              <ResultColumn title="BM25 / Lexical" color="text-violet-300" results={separate.bm25.results} query={submittedQuery} />
             </div>
           )}
           {!search.isPending && !search.isError && submittedQuery && !separate && results.length > 0 && <div className="space-y-3">{results.map((item) => <SearchResultCard key={item.documentId + item.rank} result={item} query={submittedQuery} />)}</div>}
@@ -161,8 +161,8 @@ export function SearchPage() {
         </div>
 
         <aside className="space-y-4">
-          <Card><CardContent className="p-5"><div className="mb-4 flex items-center gap-2 text-sm font-semibold"><Command size={16} className="text-indigo-300" />Como interpretar</div><div className="space-y-4 text-xs leading-5 text-muted-foreground"><div><span className="font-medium text-cyan-300">NER</span> encontra entidades e variantes normalizadas.</div><div><span className="font-medium text-violet-300">TF-IDF</span> mede a similaridade dos termos do texto.</div><div><span className="font-medium text-amber-300">Hybrid</span> mostra a contribuição de NER e TF-IDF no score final.</div><div><span className="font-medium text-emerald-300">Embeddings</span> recupera por proximidade semântica sem entrar no Hybrid.</div></div></CardContent></Card>
-          {result && "weights" in result && result.weights && <Card><CardContent className="p-5"><div className="mb-4 text-sm font-semibold">Configuração registrada</div><div className="space-y-3 text-xs"><div className="flex justify-between"><span className="text-muted-foreground">NER weight</span><span className="font-mono text-cyan-300">{result.weights.ner.toFixed(2)}</span></div><div className="flex justify-between"><span className="text-muted-foreground">TF-IDF weight</span><span className="font-mono text-violet-300">{result.weights.tfidf.toFixed(2)}</span></div><div className="flex justify-between"><span className="text-muted-foreground">Documentos</span><span className="font-mono">{results.length}</span></div></div></CardContent></Card>}
+          <Card><CardContent className="p-5"><div className="mb-4 flex items-center gap-2 text-sm font-semibold"><Command size={16} className="text-indigo-300" />Como interpretar</div><div className="space-y-4 text-xs leading-5 text-muted-foreground"><div><span className="font-medium text-cyan-300">NER</span> encontra entidades e variantes normalizadas.</div><div><span className="font-medium text-violet-300">BM25</span> mede a similaridade dos termos do texto.</div><div><span className="font-medium text-amber-300">Hybrid</span> mostra a contribuição de NER e BM25 no score final.</div><div><span className="font-medium text-emerald-300">Embeddings</span> recupera por proximidade semântica sem entrar no Hybrid.</div></div></CardContent></Card>
+          {result && "weights" in result && result.weights && <Card><CardContent className="p-5"><div className="mb-4 text-sm font-semibold">Configuração registrada</div><div className="space-y-3 text-xs"><div className="flex justify-between"><span className="text-muted-foreground">NER weight</span><span className="font-mono text-cyan-300">{result.weights.ner.toFixed(2)}</span></div><div className="flex justify-between"><span className="text-muted-foreground">BM25 weight</span><span className="font-mono text-violet-300">{result.weights.bm25.toFixed(2)}</span></div><div className="flex justify-between"><span className="text-muted-foreground">Documentos</span><span className="font-mono">{results.length}</span></div></div></CardContent></Card>}
         </aside>
       </div>
     </div>

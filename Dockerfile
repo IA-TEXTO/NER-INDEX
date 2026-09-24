@@ -37,7 +37,7 @@ COPY scripts ./scripts
 RUN mkdir -p \
     /app/data/documents \
     /app/data/ocr \
-    /app/data/tfidf \
+    /app/data/bm25 \
     /app/data/embeddings
 
 # Porta da API

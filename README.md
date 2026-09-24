@@ -5,8 +5,8 @@
 O projeto mantém três estratégias independentes:
 
 - **NER / Entity Search**: recuperação baseada em entidades nomeadas, como pessoas e locais;
-- **TF-IDF**: recuperação lexical baseada na frequência dos termos;
-- **Hybrid Search**: combinação explicável dos scores NER e TF-IDF com pesos configuráveis.
+- **BM25 Okapi**: recuperação lexical baseada em frequência de termos, frequência no corpus e comprimento dos documentos;
+- **Hybrid Search**: combinação explicável dos scores NER e BM25 com pesos configuráveis.
 
 O objetivo é permitir experimentos reproduzíveis para comparar precisão, recall, F1 e qualidade do ranking, mantendo a explicabilidade de cada método.
 
@@ -27,13 +27,13 @@ OCR PaddleOCR
 documents.content  (texto contínuo do documento)
    ├─────────────────────────────┐
    ▼                             ▼
-NER                         TF-IDF
+NER                         BM25 Okapi
    │                             │
 normalização                    pré-processamento lexical
    │                             │
-entities + entity_mentions      matriz documento × termo
+entities + entity_mentions      índice invertido de frequências de termos
    │                             │
-PostgreSQL                      data/tfidf
+PostgreSQL                      índice persistido em data/bm25
    └──────────────┬──────────────┘
                   ▼
            Busca Hybrid opcional
@@ -43,14 +43,14 @@ Cada documento é tratado como um único texto contínuo. O sistema não usa pá
 
 ## Objetivo científico
 
-NER e TF-IDF recebem o mesmo `documents.content`, produzido pelo mesmo OCR. Isso permite atribuir diferenças de recuperação ao método de indexação, reduzindo a influência de diferenças no texto de entrada.
+NER e BM25 recebem o mesmo `documents.content`, produzido pelo mesmo OCR. Isso permite atribuir diferenças de recuperação ao método de indexação, reduzindo a influência de diferenças no texto de entrada.
 
 O projeto foi organizado para responder perguntas como:
 
 - NER recupera melhor documentos que contêm nomes de pessoas e locais?
-- TF-IDF recupera melhor documentos por correspondência lexical?
+- BM25 recupera melhor documentos por correspondência lexical?
 - A combinação dos métodos melhora o ranking?
-- Qual combinação de pesos NER/TF-IDF apresenta melhor desempenho?
+- Qual combinação de pesos NER/BM25 apresenta melhor desempenho?
 
 O frontend permite executar várias consultas, comparar os métodos simultaneamente, variar pesos e exportar os resultados. Métricas de relevância só são calculadas quando o pesquisador informa julgamentos de relevância.
 
@@ -61,7 +61,6 @@ O frontend permite executar várias consultas, comparar os métodos simultaneame
 - Python, FastAPI e Uvicorn;
 - PostgreSQL, SQLAlchemy e psycopg;
 - PaddleOCR com GPU;
-- scikit-learn e joblib;
 - RapidFuzz;
 - Docker e Docker Compose.
 
@@ -82,7 +81,7 @@ Bertindex/
 │   ├── api/routes/
 │   │   ├── documents.py       # Upload, OCR, NER e indexação
 │   │   ├── search.py          # Busca NER
-│   │   ├── tfidf.py           # Busca e rebuild TF-IDF
+│   │   ├── bm25.py            # Busca e rebuild BM25
 │   │   └── hybrid.py          # Busca híbrida e rankings separados
 │   ├── core/config.py
 │   ├── db/
@@ -94,7 +93,7 @@ Bertindex/
 │       ├── index_service.py
 │       ├── ner_client.py
 │       ├── ocr_service.py
-│       └── tfidf_service.py
+│       └── bm25_service.py
 ├── frontend/
 │   ├── src/api/               # Camada HTTP centralizada
 │   ├── src/components/
@@ -141,7 +140,7 @@ Variáveis disponíveis:
 | `POSTGRES_PORT` | Porta interna do PostgreSQL, normalmente `5432` |
 | `NER_API_URL` | URL do serviço/API que extrai entidades |
 | `CORS_ORIGINS` | Origens permitidas para desenvolvimento local |
-| `TFIDF_INDEX_DIR` | Diretório opcional do índice TF-IDF; padrão `/app/data/tfidf` |
+| `BM25_INDEX_DIR` | Diretório opcional do índice BM25; padrão `/app/data/bm25` |
 
 Nunca publique `.env`, senhas, tokens, documentos ou índices persistidos no repositório. O `.gitignore` já exclui esses arquivos.
 
@@ -195,7 +194,7 @@ Upload
   → NER
   → normalização de entidades
   → índice NER
-  → rebuild completo do TF-IDF
+  → rebuild completo do índice BM25
   → rebuild completo de embeddings (quando EMBEDDING_AUTO_REBUILD=true)
 ```
 
@@ -206,7 +205,7 @@ Formatos aceitos: PDF, PNG, JPG/JPEG, WEBP e TIFF.
 1. Abra http://localhost:5173;
 2. acesse **Documentos**;
 3. arraste os arquivos ou selecione-os;
-4. aguarde o OCR, NER e TF-IDF terminarem.
+4. aguarde o OCR, NER e BM25 terminarem.
 
 ### Pela API
 
@@ -234,7 +233,7 @@ dos índices de corpus:
 curl 'http://localhost:8008/api/documents?limit=100&offset=0'
 ```
 
-As flags `tfidf_indexed` e `embeddings_indexed` indicam que os artefatos
+As flags `bm25_indexed` e `embeddings_indexed` indicam que os artefatos
 persistidos do índice correspondente existem para o corpus. Elas não são
 colunas adicionadas à tabela NER `documents`.
 
@@ -256,70 +255,76 @@ Existe uma restrição única em `(type, normalized_value)` para representar var
 
 `id`, `document_id`, `entity_id`, `start_position`, `end_position`, `confidence` e `context`.
 
-O `EntityNormalizer` pertence ao índice NER. Ele não é utilizado no TF-IDF.
+O `EntityNormalizer` pertence ao índice NER. Ele não é utilizado no BM25.
 
-## Índice TF-IDF
+### Ranking de entidades: `EntityIndexScore`
 
-O serviço está em `app/services/tfidf_service.py` e utiliza `TfidfVectorizer` do scikit-learn.
+O módulo `app/services/entity_index_score.py` usa uma representação
+Bag-of-Entities para ordenar documentos NER sem usar a confiança retornada pelo
+modelo. A confiança permanece apenas como proveniência da extração na tabela
+`entity_mentions`; ela não entra no ranking.
 
-### Pré-processamento
+Para cada entidade da consulta, o serviço compara somente entidades do documento
+com o mesmo `label` (`PESSOA`, `LOCAL` etc.), normaliza texto em minúsculas, sem
+acentos e sem caracteres especiais, e aceita correspondências fuzzy acima do
+limiar configurado. A correspondência `João Silva` → `João da Silva`, por
+exemplo, recebe similaridade alta; labels distintos são ignorados.
 
-O texto é processado com regras simples e reproduzíveis:
-
-1. normalização Unicode NFKD;
-2. remoção de acentos;
-3. lowercase;
-4. remoção de pontuação;
-5. tokenização por espaços;
-6. remoção de stopwords em português;
-7. criação de unigramas e **bigrams** com `ngram_range=(1, 2)`.
-
-Não são usados fuzzy matching, `EntityNormalizer`, stemming, lematização, embeddings ou LLM para o ranking TF-IDF.
-
-Assim, no TF-IDF, `João` e `Neiva` são termos lexicais. O método não sabe que `João Neiva` é uma entidade do tipo `LOCAL`.
-
-### Representação e atualização
-
-Cada linha da matriz representa um documento e cada coluna representa um termo ou bigram:
+O peso da melhor entidade correspondente no documento é:
 
 ```text
-documento × termo
+entity_weight = similarity_score × TF × IDF
+IDF = log(total_documentos / documentos_com_a_entidade)
+EntityScore = soma(entity_weight) / quantidade_de_entidades_da_consulta
 ```
 
-A consulta é transformada pelo mesmo vectorizer e comparada com os documentos usando cosine similarity.
+`TF` é a quantidade de menções da entidade no documento e a frequência de
+documento do IDF é calculada com documentos distintos. A API retorna o
+`entity_score` bruto, `entity_score_explanation` com similaridade, TF, IDF e
+peso de cada entidade, além de `score` entre 0 e 1. Este último é o score bruto
+transformado em `entity_score / (1 + entity_score)` para permitir a combinação
+ponderada com BM25. Essa transformação é monotônica, preserva a ordem e não
+força o melhor resultado da consulta a `1.0`. Cada explicação deixa explícito
+que `uses_ner_confidence` é `false`.
 
-O vocabulário e a matriz são ajustados usando todos os documentos. O IDF depende do corpus inteiro; por isso, adicionar um documento pode alterar os pesos dos termos existentes. A solução inicial reconstrói o índice completo após cada novo documento, priorizando correção experimental e reprodutibilidade.
+## Índice BM25
 
-### Persistência
+O serviço em `app/services/bm25_service.py` implementa BM25 Okapi. O
+pré-processamento aplica Unicode NFKD, remoção de acentos e pontuação,
+minúsculas, tokenização por espaços, stopwords em português e bigramas
+adjacentes junto com os unigramas. Stemming, lematização, fuzzy matching e o
+`EntityNormalizer` do NER não são usados. Assim, `João` e `Neiva` são termos
+lexicais; o método não sabe que `João Neiva` é uma entidade `LOCAL`.
 
-O índice é persistido em `data/tfidf/`:
+O índice guarda IDs e tokens/frequências do documento para reconstruir as
+estatísticas BM25. Os artefatos são `bm25_index.json` e
+`bm25_metadata.json` em `data/bm25/`. Uma assinatura do conteúdo detecta
+alterações no corpus. Como o IDF depende do corpus inteiro, o serviço reconstrói
+o índice completo quando detecta uma mudança, priorizando consistência
+experimental. Os parâmetros padrão são `k1=1.5` e `b=0.75`.
 
-```text
-tfidf_vectorizer.joblib
-tfidf_matrix.joblib
-document_ids.json
-tfidf_metadata.json
-```
+A API devolve o score Okapi bruto em `bm25_score` e também um score entre 0 e 1
+normalizado pelo maior resultado da consulta em `score`. A fusão NER+BM25 usa
+essa escala normalizada; os pesos, portanto, são relativos ao conjunto de
+resultados de cada consulta e não devem ser tratados como calibração universal.
 
-### Buscar com TF-IDF
+Buscar, consultar estado e reconstruir o índice:
 
 ```bash
-curl -X POST http://localhost:8008/api/search/tfidf \
+curl -X POST http://localhost:8008/api/search/bm25 \
   -H 'Content-Type: application/json' \
-  -d '{"query":"João Neiva","top_k":10,"min_score":0.05}'
+  -d '{"query":"João Neiva","top_k":10,"min_score":0.0}'
+curl http://localhost:8008/api/search/bm25/status
+curl -X POST http://localhost:8008/api/search/bm25/rebuild
 ```
 
-Reconstruir manualmente:
-
-```bash
-curl -X POST http://localhost:8008/api/search/tfidf/rebuild
-```
-
-`min_score` é um parâmetro experimental. O valor `0.05` é apenas um ponto inicial e deve ser calibrado com consultas e julgamentos de relevância.
+`min_score` é um controle experimental sobre o score normalizado, sem valor
+universal de relevância. Os relatórios TF-IDF anteriores permanecem preservados
+como histórico metodológico; os endpoints e a interface atuais usam BM25.
 
 ## Índice de embeddings
 
-O índice semântico é independente dos índices NER e TF-IDF. Ele utiliza
+O índice semântico é independente dos índices NER e BM25. Ele utiliza
 sentence-transformers com o modelo multilíngue configurável:
 
 ~~~text
@@ -359,12 +364,12 @@ Buscar documentos semanticamente:
 curl -X POST http://localhost:8008/api/search/embeddings   -H 'Content-Type: application/json'   -d '{"query":"informações sobre João Neiva","top_k":10,"min_score":0.25}'
 ~~~
 
-O min_score de embeddings é independente do min_score do TF-IDF e deve ser
+O min_score de embeddings é independente do min_score do BM25 e deve ser
 calibrado experimentalmente. O modelo pode ser alterado por
 EMBEDDING_MODEL_NAME; ao trocar o modelo, o índice deve ser reconstruído.
 
 O upload pode reconstruir automaticamente o índice de embeddings depois do
-NER e do TF-IDF. Esse comportamento é controlado por
+NER e do BM25. Esse comportamento é controlado por
 EMBEDDING_AUTO_REBUILD=true. Em instalações que preferem reconstrução manual,
 defina EMBEDDING_AUTO_REBUILD=false.
 
@@ -373,18 +378,18 @@ defina EMBEDDING_AUTO_REBUILD=false.
 A página Experimentos permite selecionar:
 
 - NER;
-- TF-IDF;
+- BM25;
 - Hybrid;
 - Embeddings.
 
 O método Hybrid continua usando exclusivamente:
 
 ~~~text
-Hybrid = α × NER + β × TF-IDF
+Hybrid = α × NER + β × BM25
 ~~~
 
 Embeddings é executado como uma estratégia separada e nunca entra nessa fórmula.
-Assim, o experimento pode comparar Embeddings vs Hybrid vs NER vs TF-IDF sem
+Assim, o experimento pode comparar Embeddings vs Hybrid vs NER vs BM25 sem
 alterar a interpretação do Hybrid.
 
 ## Busca NER
@@ -395,19 +400,34 @@ curl --get http://localhost:8008/api/search/text \
   --data-urlencode 'threshold=90'
 ```
 
-O resultado preserva entidades identificadas, matches, score NER, rank e trecho do documento quando disponíveis.
+O resultado preserva entidades identificadas, matches, `entity_score` bruto,
+explicação por entidade (similaridade, TF, IDF e peso), score NER normalizado,
+rank e trecho do documento quando disponíveis.
+
+Para reconstruir apenas o índice derivado de NER a partir de todos os textos já
+persistidos em `documents.content`, sem refazer OCR nem substituir documentos:
+
+```bash
+docker compose run --rm --no-deps api \
+  python3 -m scripts.rebuild_ner_index --concurrency 16 --retries 2
+```
+
+O comando limpa `entities` e `entity_mentions`, executa NER novamente para
+todo o corpus e recria as menções. O `EntityScore` não é persistido por
+documento: TF e IDF são calculados sobre esse índice durante cada consulta,
+para sempre refletir o corpus atual.
 
 ## Busca Hybrid
 
-A busca Hybrid executa NER e TF-IDF na mesma requisição e em paralelo.
+A busca Hybrid executa NER e BM25 na mesma requisição e em paralelo.
 
 O score final é:
 
 ```text
-hybrid_score = α × ner_score + β × tfidf_score
+hybrid_score = α × ner_score + β × bm25_score
 ```
 
-onde `α` é `ner_weight` e `β` é `tfidf_weight`.
+onde `α` é `ner_weight` e `β` é `bm25_weight`.
 
 Exemplo:
 
@@ -421,7 +441,7 @@ curl -X POST http://localhost:8008/api/search/combined \
     "min_score": 0.05,
     "ner_threshold": 90,
     "ner_weight": 0.4,
-    "tfidf_weight": 0.6
+    "bm25_weight": 0.6
   }'
 ```
 
@@ -435,7 +455,7 @@ curl -X POST http://localhost:8008/api/search/combined \
 
 No modo Hybrid, a resposta pode conter score final, scores individuais, contribuições dos pesos, ranks individuais, `source`, entidades encontradas e explicação textual do cálculo.
 
-Definir `ner_weight: 0` ou `tfidf_weight: 0` permite testar a influência isolada de uma fonte mantendo o endpoint Hybrid.
+Definir `ner_weight: 0` ou `bm25_weight: 0` permite testar a influência isolada de uma fonte mantendo o endpoint Hybrid.
 
 ## Frontend
 
@@ -444,7 +464,7 @@ O frontend é uma aplicação React responsiva com tema escuro padrão e altern�
 Páginas disponíveis:
 
 - **Dashboard**: visão geral do corpus e status dos métodos;
-- **Busca**: NER, TF-IDF, Hybrid e comparação separada;
+- **Busca**: NER, BM25, Hybrid e comparação separada;
 - **Documentos**: upload real para o pipeline;
 - **Indexação**: status e rebuild do índice;
 - **Experimentos**: comparações, sweep de pesos, métricas e exportação;
@@ -473,7 +493,7 @@ npm run dev
 Na página **Experimentos**, é possível:
 
 - executar várias consultas em um único run;
-- selecionar NER, TF-IDF e Hybrid simultaneamente;
+- selecionar NER, BM25 e Hybrid simultaneamente;
 - configurar `top_k`, `min_score` e threshold NER;
 - configurar os pesos do Hybrid;
 - visualizar score médio e score por consulta;
@@ -510,7 +530,7 @@ O repositório inclui um benchmark sintético em
 `experiments/datasets/legal_retrieval_benchmark.json`. Ele contém 30 textos
 jurídicos/administrativos em português, com menções anotadas de pessoas e
 locais, além de 24 consultas com os documentos relevantes esperados. O conjunto
-mistura consultas com pessoa e local (NER), correspondência lexical (TF-IDF),
+mistura consultas com pessoa e local (NER), correspondência lexical (BM25),
 paráfrases de temas jurídicos (embeddings) e negativos difíceis que compartilham
 local ou vocabulário, mas não são relevantes. Três consultas possuem mais de um
 documento relevante.
@@ -519,7 +539,7 @@ O dataset é sintético e serve para validar o pipeline; ele não representa
 orientação jurídica nem um corpus oficial.
 
 Na página **Experimentos**, use **Indexar e carregar benchmark**. O botão
-insere os textos no corpus, cria as menções de entidades, reconstrói o TF-IDF
+insere os textos no corpus, cria as menções de entidades, reconstrói o BM25
 e atualiza embeddings antes de preencher as consultas e os julgamentos.
 Também é possível executar a indexação manualmente no serviço da API:
 
@@ -533,6 +553,41 @@ isso durante a importação, use `--rebuild-embeddings`; essa opção pode carre
 o modelo semântico e consumir mais tempo/memória. O benchmark também fica
 disponível em `GET /api/experiments/dataset`.
 
+### Importar corpus externo para experimentos
+
+O catálogo da página **Experimentos** também permite ativar um corpus preparado
+no banco PostgreSQL usado pela API. O primeiro corpus disponível é o
+**Ulysses-RFCorpus**, formado por proposições legislativas e julgamentos de
+relevance feedback. Após selecionar **Ulysses-RFCorpus** em **Importar corpus
+preparado** e clicar em **Importar corpus**, o sistema:
+
+1. cria um corpus isolado no PostgreSQL, preservando os corpora já importados;
+2. na primeira importação, executa NER e grava `entities` e `entity_mentions`;
+3. na primeira importação, constrói BM25 e embeddings sobre os mesmos textos;
+4. nas importações seguintes, apenas ativa os índices já persistidos;
+5. carrega as consultas e os qrels no painel para que NER, BM25, Hybrid e
+   embeddings sejam comparados com o mesmo protocolo.
+
+O corpus preparado contém 8.570 documentos, 692 consultas e 9.878 qrels. Cada
+documento e entidade recebe um `corpus_id`; os artefatos ficam em
+`data/bm25/<corpus_id>/` e `data/embeddings/<corpus_id>/`. Assim, BM25, IDF,
+embeddings e entidades representam sempre a mesma versão do corpus, sem
+misturar documentos de experimentos distintos.
+
+Também é possível consultar os corpora disponíveis e ativá-los pela API:
+
+```bash
+curl http://localhost:8008/api/experiments/corpora
+curl -X POST http://localhost:8008/api/experiments/corpora/ulysses_rf/import
+curl http://localhost:8008/api/experiments/collections
+curl -X POST http://localhost:8008/api/experiments/corpora/ulysses_rf/activate
+curl -X POST http://localhost:8008/api/experiments/corpora/ulysses_rf/reindex
+```
+
+`activate` troca somente o corpus ativo, sem reindexar. `reindex` é explícito
+e recria NER, BM25 e embeddings apenas para o corpus indicado. Na interface,
+as mesmas ações ficam em **Experimentos → Corpus persistido no banco**.
+
 ### Precision@K
 
 A métrica principal da comparação é calculada no topo do ranking:
@@ -543,7 +598,7 @@ Precision@K = documentos relevantes entre os K primeiros / K
 
 Se um método retornar menos de K documentos por causa de `min_score` ou de um
 threshold, as posições ausentes contam como erros. Isso mantém a comparação
-justa entre NER, TF-IDF, Hybrid e embeddings. A interface mostra também
+justa entre NER, BM25, Hybrid e embeddings. A interface mostra também
 Recall@K e F1@K e exporta os valores no CSV/JSON do experimento.
 
 O cálculo determinístico usado pelo backend está em
@@ -598,11 +653,11 @@ curl http://localhost:5173/health
 
 ## Limpar o ambiente
 
-### Limpar apenas o índice TF-IDF
+### Limpar apenas o índice BM25
 
 ```bash
-docker compose exec api rm -rf /app/data/tfidf/*
-curl -X POST http://localhost:8008/api/search/tfidf/rebuild
+docker compose exec api rm -rf /app/data/bm25/*
+curl -X POST http://localhost:8008/api/search/bm25/rebuild
 ```
 
 ### Resetar completamente o banco e o corpus local
@@ -614,7 +669,7 @@ docker compose down -v
 
 find data/documents -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 find data/ocr -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-find data/tfidf -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+find data/bm25 -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 
 docker compose up -d --build
 ```
@@ -659,7 +714,7 @@ docker compose up -d --build
 
 - a lista persistida de documentos ainda não possui uma rota dedicada no backend;
 - os julgamentos de relevância são informados manualmente no frontend;
-- a reconstrução do TF-IDF é completa após alterações no corpus;
+- a reconstrução do BM25 é completa após alterações no corpus;
 - a estratégia Hybrid é uma fusão linear explicável, não um modelo de embeddings;
 - a qualidade do NER depende da API configurada em `NER_API_URL`;
 - o serviço OCR atual foi configurado para GPU.

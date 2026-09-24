@@ -14,8 +14,9 @@ from app.db.models import Document
 from app.services.ocr_service import OCRService
 from app.services.ner_client import NERClient
 from app.services.index_service import IndexService
-from app.services.tfidf_service import tfidf_service
-from app.services.embedding_service import embedding_service
+from app.services.bm25_service import get_bm25_service
+from app.services.embedding_service import get_embedding_service
+from app.services.corpus_service import corpus_service
 
 
 router = APIRouter(
@@ -32,32 +33,32 @@ logger = logging.getLogger(__name__)
 def list_documents(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
+    corpus_id: str | None = Query(None),
     db: Session = Depends(get_db),
 ):
     """List the persisted corpus used by the NER and secondary indexes.
 
-    TF-IDF and embeddings are corpus-level indexes, so their flags describe
+    BM25 and embeddings are corpus-level indexes, so their flags describe
     whether the persisted index currently exists. They are intentionally not
     stored as per-document columns in the NER schema.
     """
 
-    total = int(db.scalar(select(func.count()).select_from(Document)) or 0)
+    selected_corpus_id = corpus_id or corpus_service.active_id(db)
+    total = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == selected_corpus_id)) or 0)
     documents = db.execute(
         select(Document)
+        .where(Document.corpus_id == selected_corpus_id)
         .order_by(Document.created_at.desc(), Document.id.desc())
         .offset(offset)
         .limit(limit)
     ).scalars().all()
 
-    tfidf_files = (
-        tfidf_service.VECTOR_FILENAME,
-        tfidf_service.MATRIX_FILENAME,
-        tfidf_service.DOCUMENT_IDS_FILENAME,
-        tfidf_service.METADATA_FILENAME,
-    )
-    tfidf_indexed = all(
-        (tfidf_service.index_dir / filename).exists()
-        for filename in tfidf_files
+    bm25_service = get_bm25_service(selected_corpus_id)
+    embedding_service = get_embedding_service(selected_corpus_id)
+    bm25_files = (bm25_service.INDEX_FILENAME, bm25_service.METADATA_FILENAME)
+    bm25_indexed = all(
+        (bm25_service.index_dir / filename).exists()
+        for filename in bm25_files
     )
     embedding_status = embedding_service.status()
     embeddings_indexed = bool(embedding_status["persisted"])
@@ -69,7 +70,7 @@ def list_documents(
                 "title": document.title or document.external_id,
                 "status": "indexed",
                 "ner_indexed": True,
-                "tfidf_indexed": tfidf_indexed,
+                "bm25_indexed": bm25_indexed,
                 "embeddings_indexed": embeddings_indexed,
                 "created_at": (
                     document.created_at.isoformat()
@@ -80,11 +81,12 @@ def list_documents(
             for document in documents
         ],
         "total": total,
+        "corpus_id": selected_corpus_id,
         "limit": limit,
         "offset": offset,
         "index_status": {
             "ner": True,
-            "tfidf": tfidf_indexed,
+            "bm25": bm25_indexed,
             "embeddings": embeddings_indexed,
         },
     }
@@ -141,8 +143,9 @@ async def index_document(
         text
     )
 
+    selected_corpus_id = corpus_service.active_id(db)
     doc, total, response_entities = (
-        IndexService(db).index_document(
+        IndexService(db, selected_corpus_id).index_document(
             document_id,
             text,
             ner.get("entidades", {}),
@@ -153,17 +156,17 @@ async def index_document(
 
     # IDF depends on the complete corpus. Rebuild only after the NER
     # transaction has committed, and keep a successful NER upload successful
-    # if a separate TF-IDF persistence issue occurs.
+    # if a separate BM25 persistence issue occurs.
     try:
-        tfidf_status = {
+        bm25_status = {
             "status": "ok",
-            "index": tfidf_service.rebuild(db),
+            "index": get_bm25_service(selected_corpus_id).rebuild_for_corpus(db, selected_corpus_id),
         }
     except Exception:
-        logger.exception("Falha ao reconstruir o índice TF-IDF após upload")
-        tfidf_status = {
+        logger.exception("Falha ao reconstruir o índice BM25 após upload")
+        bm25_status = {
             "status": "error",
-            "message": "O documento foi indexado no NER, mas o índice TF-IDF não foi reconstruído.",
+            "message": "O documento foi indexado no NER, mas o índice BM25 não foi reconstruído.",
         }
 
     try:
@@ -179,21 +182,22 @@ async def index_document(
         if embedding_enabled:
             embedding_status = {
                 "status": "ok",
-                "index": embedding_service.rebuild(db),
+                "index": get_embedding_service(selected_corpus_id).rebuild_for_corpus(db, selected_corpus_id),
             }
     except Exception:
         logger.exception("Falha ao reconstruir o índice de embeddings após upload")
         embedding_status = {
             "status": "error",
-            "message": "O documento foi indexado no NER/TF-IDF, mas o índice de embeddings não foi reconstruído.",
+            "message": "O documento foi indexado no NER/BM25, mas o índice de embeddings não foi reconstruído.",
         }
 
     return {
         "status": "ok",
         "document_id": doc.external_id,
+        "corpus_id": selected_corpus_id,
         "filename": file.filename,
         "total_mentions": total,
         "entities": response_entities,
-        "tfidf": tfidf_status,
+        "bm25": bm25_status,
         "embeddings": embedding_status,
     }

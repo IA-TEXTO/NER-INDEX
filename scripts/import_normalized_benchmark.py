@@ -12,8 +12,9 @@ from sqlalchemy import delete, func, select
 
 from app.db.database import SessionLocal
 from app.db.models import Document, Entity, EntityMention
-from app.services.embedding_service import embedding_service
-from app.services.tfidf_service import tfidf_service
+from app.services.embedding_service import get_embedding_service
+from app.services.bm25_service import get_bm25_service
+from app.services.corpus_service import corpus_service
 from scripts.import_juristcu import _extract_and_persist
 
 
@@ -28,6 +29,7 @@ def import_benchmark(
     source_dir: Path,
     *,
     dataset_id: str,
+    corpus_id: str | None = None,
     extract_ner: bool = True,
     ner_concurrency: int = 16,
     ner_retries: int = 1,
@@ -43,9 +45,17 @@ def import_benchmark(
     db = SessionLocal()
     imported = 0
     try:
-        db.execute(delete(EntityMention))
-        db.execute(delete(Document))
-        db.execute(delete(Entity))
+        collection_id = corpus_service.normalize_id(corpus_id or dataset_id)
+        corpus_service.get_or_create(
+            db,
+            collection_id,
+            title=dataset_id,
+            description="Corpus normalizado para experimento de recuperação.",
+        )
+        document_ids = select(Document.id).where(Document.corpus_id == collection_id)
+        db.execute(delete(EntityMention).where(EntityMention.document_id.in_(document_ids)))
+        db.execute(delete(Document).where(Document.corpus_id == collection_id))
+        db.execute(delete(Entity).where(Entity.corpus_id == collection_id))
         db.commit()
 
         with corpus_path.open(encoding="utf-8") as handle:
@@ -59,6 +69,7 @@ def import_benchmark(
                     continue
                 db.add(
                     Document(
+                        corpus_id=collection_id,
                         external_id=external_id,
                         title=str(item.get("title") or external_id),
                         content=content,
@@ -79,7 +90,9 @@ def import_benchmark(
             "ner_mentions": 0,
         }
         if extract_ner:
-            documents = db.execute(select(Document).order_by(Document.id)).scalars().all()
+            documents = db.execute(
+                select(Document).where(Document.corpus_id == collection_id).order_by(Document.id)
+            ).scalars().all()
             ner_stats = __import__("asyncio").run(
                 _extract_and_persist(
                     db,
@@ -94,6 +107,7 @@ def import_benchmark(
             for value in db.execute(
                 select(Document.external_id)
                 .join(EntityMention, EntityMention.document_id == Document.id)
+                .where(Document.corpus_id == collection_id)
                 .distinct()
                 .order_by(Document.external_id)
             ).scalars()
@@ -103,11 +117,12 @@ def import_benchmark(
         with qrels_path.open(encoding="utf-8-sig", newline="") as handle:
             qrel_rows = list(csv.DictReader(handle))
 
-        tfidf_stats = tfidf_service.rebuild(db)
-        embedding_stats = embedding_service.rebuild(db)
+        bm25_stats = get_bm25_service(collection_id).rebuild_for_corpus(db, collection_id)
+        embedding_stats = get_embedding_service(collection_id).rebuild_for_corpus(db, collection_id)
         metadata = {
+            "corpus_id": collection_id,
             "dataset": dataset_id,
-            "documents": int(db.scalar(select(func.count()).select_from(Document)) or 0),
+            "documents": int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == collection_id)) or 0),
             "queries": query_count,
             "qrels": len(qrel_rows),
             "ner_comparable": bool(
@@ -115,7 +130,7 @@ def import_benchmark(
             ),
             "candidate_documents": len(candidate_ids),
             "ner_document_ids": candidate_ids,
-            "tfidf": tfidf_stats,
+            "bm25": bm25_stats,
             "embeddings": embedding_stats,
             **ner_stats,
         }
@@ -123,6 +138,14 @@ def import_benchmark(
             json.dumps(metadata, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+        corpus_service.get_or_create(
+            db,
+            collection_id,
+            title=dataset_id,
+            description="Corpus normalizado para experimento de recuperação.",
+            metadata=metadata,
+        )
+        db.commit()
         return metadata
     finally:
         db.close()
@@ -132,6 +155,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--dataset-id", required=True)
+    parser.add_argument("--corpus-id")
     parser.add_argument("--ner-concurrency", type=int, default=16)
     parser.add_argument("--ner-retries", type=int, default=1)
     args = parser.parse_args()
@@ -140,6 +164,7 @@ def main() -> None:
             import_benchmark(
                 args.source_dir,
                 dataset_id=args.dataset_id,
+                corpus_id=args.corpus_id,
                 ner_concurrency=args.ner_concurrency,
                 ner_retries=args.ner_retries,
             ),
@@ -151,4 +176,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

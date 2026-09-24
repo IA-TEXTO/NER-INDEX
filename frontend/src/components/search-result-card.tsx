@@ -57,11 +57,18 @@ export function SearchResultCard({ result, query }: { result: SearchResult; quer
                 </div>
               </div>
 
-              {(result.nerScore !== undefined || result.tfidfScore !== undefined) && (
+              {(result.nerScore !== undefined || result.bm25Score !== undefined) && (
                 <div className="mt-4 grid max-w-xl grid-cols-3 gap-2">
                   <Metric label="NER Score" value={result.nerScore} color="text-cyan-300" />
-                  <Metric label="TF-IDF Score" value={result.tfidfScore} color="text-violet-300" />
+                  <Metric label="BM25 Score" value={result.bm25Score} color="text-violet-300" />
                   <Metric label="Hybrid Score" value={result.score} color="text-amber-300" />
+                </div>
+              )}
+
+              {result.entityScore !== undefined && (
+                <div className="mt-2 text-xs text-cyan-200/80">
+                  EntityScore bruto: <span className="font-mono text-cyan-200">{formatScore(result.entityScore)}</span>
+                  {result.entityScoreExplanation && <> · {result.entityScoreExplanation.matched_entity_count}/{result.entityScoreExplanation.query_entity_count} entidades correspondentes</>}
                 </div>
               )}
 
@@ -105,6 +112,20 @@ export function SearchResultCard({ result, query }: { result: SearchResult; quer
               <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Entidades encontradas</div>
               <div className="space-y-2">
                 {result.matchedEntities.map((entity) => <div key={entity.type + entity.value} className="flex items-center gap-3 rounded-lg border border-border bg-background/40 p-3"><Badge variant="warning">{entity.type}</Badge><span className="text-sm">{entity.value}</span></div>)}
+              </div>
+            </div>
+          )}
+          {result.entityScoreExplanation && (
+            <div>
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Explicação do EntityScore</div>
+              <div className="space-y-2">
+                {result.entityScoreExplanation.matches.map((match, index) => (
+                  <div key={index} className="rounded-lg border border-border bg-background/40 p-3 text-xs text-muted-foreground">
+                    {match.matched
+                      ? <>similaridade <span className="font-mono text-foreground">{formatScore(match.similarity_score)}</span> · TF <span className="font-mono text-foreground">{match.tf}</span> · IDF <span className="font-mono text-foreground">{formatScore(match.idf)}</span> · peso <span className="font-mono text-cyan-200">{formatScore(match.entity_weight)}</span></>
+                      : "Entidade da consulta não encontrada com o mesmo tipo."}
+                  </div>
+                ))}
               </div>
             </div>
           )}

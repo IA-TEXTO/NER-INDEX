@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate explainable NER/TF-IDF hybrid weights on a normalized corpus."""
+"""Evaluate explainable NER/BM25 hybrid weights on a normalized corpus."""
 
 from __future__ import annotations
 
@@ -10,13 +10,14 @@ import json
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db.database import SessionLocal
-from app.db.models import EntityMention
+from app.db.models import Document, EntityMention
 from app.services.hybrid_service import hybrid_search_service
-from app.services.evaluation_service import evaluate_ranking
-from app.services.tfidf_service import tfidf_service
+from app.services.evaluation_service import evaluate_ranking, restrict_qrels_to_pool
+from app.services.bm25_service import get_bm25_service
+from app.services.corpus_service import corpus_service
 from scripts.run_juristcu_benchmark import (
     DEFAULT_KS,
     _filter_to_pool,
@@ -58,24 +59,30 @@ def run_sweep(
     query_cache: dict[str, dict[str, Any]] = {}
     ner_errors = 0
     try:
-        if db.scalar(select(EntityMention.id).limit(1)) is None:
+        corpus_id = str(metadata.get("corpus_id") or corpus_service.active_id(db))
+        bm25_service = get_bm25_service(corpus_id)
+        corpus_size = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == corpus_id)) or 0)
+        if db.scalar(select(EntityMention.id).join(Document).where(Document.corpus_id == corpus_id).limit(1)) is None:
             raise RuntimeError("O índice NER está vazio; não há pool comparável.")
         for query_id, query in queries.items():
-            pool_size = max(len(candidate_ids), top_k)
-            tfidf_results = _filter_to_pool(
-                tfidf_service.search_db(db, query, top_k=pool_size, min_score=0.0),
+            pool_size = max(corpus_size, len(candidate_ids), top_k)
+            bm25_results = _filter_to_pool(
+                bm25_service.search_db(db, query, top_k=pool_size, min_score=0.0, corpus_id=corpus_id),
                 candidate_ids,
-                "tfidf",
-            )[:top_k]
-            ner_results, ner_error = _ner_search(db, query, top_k)
+                "bm25",
+            )
+            ner_results, ner_error = _ner_search(db, query, pool_size, corpus_id)
             if ner_error:
                 ner_errors += 1
             query_cache[query_id] = {
                 "query": query,
-                "qrels": qrels.get(query_id, {}),
-                "tfidf": tfidf_results,
+                "qrels": restrict_qrels_to_pool(qrels.get(query_id, {}), candidate_ids),
+                "bm25": bm25_results,
                 "ner": ner_results,
             }
+            query_cache[query_id]["evaluable"] = any(
+                score >= 1 for score in query_cache[query_id]["qrels"].values()
+            )
     finally:
         db.close()
 
@@ -83,29 +90,37 @@ def run_sweep(
     alpha = 0.0
     while alpha <= 1.0 + 1e-9:
         ner_weight = round(min(alpha, 1.0), 10)
-        tfidf_weight = round(1.0 - ner_weight, 10)
+        bm25_weight = round(1.0 - ner_weight, 10)
         totals = {
             str(k): {metric: 0.0 for metric in ("precision_at_k", "recall_at_k", "f1_at_k", "ndcg_at_k")}
             for k in DEFAULT_KS
         }
         per_query = []
         for query_id, cached in query_cache.items():
+            row = {"query_id": query_id, "query": cached["query"]}
+            if not cached["evaluable"]:
+                row["evaluable_in_common_pool"] = False
+                for k in DEFAULT_KS:
+                    for metric in totals[str(k)]:
+                        row[f"{metric}_{k}"] = None
+                per_query.append(row)
+                continue
             fused = hybrid_search_service.fuse(
-                cached["tfidf"],
+                cached["bm25"],
                 cached["ner"],
                 top_k=top_k,
-                tfidf_weight=tfidf_weight,
+                bm25_weight=bm25_weight,
                 ner_weight=ner_weight,
             )
             ids = _result_ids(fused, "hybrid")
-            row = {"query_id": query_id, "query": cached["query"]}
+            row["evaluable_in_common_pool"] = True
             for k in DEFAULT_KS:
                 metrics = _evaluate(ids, cached["qrels"], k)
                 for metric, value in metrics.items():
                     totals[str(k)][metric] += value
                     row[f"{metric}_{k}"] = value
             per_query.append(row)
-        count = max(len(query_cache), 1)
+        count = max(sum(bool(row["evaluable"]) for row in query_cache.values()), 1)
         metrics = {
             str(k): {metric: round(value / count, 6) for metric, value in values.items()}
             for k, values in totals.items()
@@ -113,7 +128,7 @@ def run_sweep(
         weights.append(
             {
                 "ner_weight": ner_weight,
-                "tfidf_weight": tfidf_weight,
+                "bm25_weight": bm25_weight,
                 "metrics": metrics,
                 "per_query": per_query,
             }
@@ -126,6 +141,9 @@ def run_sweep(
     report = {
         "benchmark": metadata.get("dataset", source_dir.name),
         "queries": len(queries),
+        "evaluation_queries_with_relevant_documents_in_pool": sum(
+            bool(row["evaluable"]) for row in query_cache.values()
+        ),
         "candidate_pool_size": len(candidate_ids),
         "top_k": top_k,
         "step": step,
@@ -135,7 +153,7 @@ def run_sweep(
         "best": {
             f"{metric}@{k}": {
                 "ner_weight": best(metric, k)["ner_weight"],
-                "tfidf_weight": best(metric, k)["tfidf_weight"],
+                "bm25_weight": best(metric, k)["bm25_weight"],
                 "value": best(metric, k)["metrics"][str(k)][metric],
             }
             for metric in ("precision_at_k", "recall_at_k", "f1_at_k", "ndcg_at_k")
@@ -147,11 +165,11 @@ def run_sweep(
     )
     with (output_dir / "hybrid_weight_sweep.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["ner_weight", "tfidf_weight", "k", "precision_at_k", "recall_at_k", "f1_at_k", "ndcg_at_k"])
+        writer.writerow(["ner_weight", "bm25_weight", "k", "precision_at_k", "recall_at_k", "f1_at_k", "ndcg_at_k"])
         for row in weights:
             for k in DEFAULT_KS:
                 values = row["metrics"][str(k)]
-                writer.writerow([row["ner_weight"], row["tfidf_weight"], k, values["precision_at_k"], values["recall_at_k"], values["f1_at_k"], values["ndcg_at_k"]])
+                writer.writerow([row["ner_weight"], row["bm25_weight"], k, values["precision_at_k"], values["recall_at_k"], values["f1_at_k"], values["ndcg_at_k"]])
     return report
 
 

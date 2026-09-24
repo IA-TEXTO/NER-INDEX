@@ -1,6 +1,6 @@
 """Independent semantic embedding index for the OCR document corpus.
 
-This service is deliberately separate from NER, TF-IDF and Hybrid Search. It
+This service is deliberately separate from NER, BM25 and Hybrid Search. It
 encodes the complete ``documents.content`` text with a SentenceTransformer,
 persists normalized document vectors and ranks queries by cosine similarity.
 The Hybrid endpoint never consumes this index.
@@ -21,6 +21,8 @@ import numpy as np
 
 
 logger = logging.getLogger(__name__)
+_shared_model: Any | None = None
+_shared_model_lock = threading.RLock()
 
 
 class EmbeddingService:
@@ -92,18 +94,21 @@ class EmbeddingService:
         return prefix + content[start:end].strip() + suffix
 
     def _get_model(self):
+        global _shared_model
         with self._model_lock:
             if self._model is None:
-                try:
-                    from sentence_transformers import SentenceTransformer
-                except ImportError as exc:
-                    raise RuntimeError(
-                        "sentence-transformers não está instalado no backend."
-                    ) from exc
-
-                logger.info("Loading embedding model: %s", self.model_name)
-                self._model = SentenceTransformer(self.model_name, device=self.device)
-                logger.info("Embedding model loaded: %s", self.model_name)
+                with _shared_model_lock:
+                    if _shared_model is None:
+                        try:
+                            from sentence_transformers import SentenceTransformer
+                        except ImportError as exc:
+                            raise RuntimeError(
+                                "sentence-transformers não está instalado no backend."
+                            ) from exc
+                        logger.info("Loading embedding model: %s", self.model_name)
+                        _shared_model = SentenceTransformer(self.model_name, device=self.device)
+                        logger.info("Embedding model loaded: %s", self.model_name)
+                    self._model = _shared_model
             return self._model
 
     def _encode(self, texts: list[str]) -> np.ndarray:
@@ -166,6 +171,16 @@ class EmbeddingService:
         documents = db.execute(select(Document).order_by(Document.id)).scalars().all()
         return self.rebuild_from_documents(documents)
 
+    def rebuild_for_corpus(self, db, corpus_id: str | None = None) -> dict[str, Any]:
+        from sqlalchemy import select
+        from app.db.models import Document
+
+        statement = select(Document)
+        if corpus_id is not None:
+            statement = statement.where(Document.corpus_id == corpus_id)
+        documents = db.execute(statement.order_by(Document.id)).scalars().all()
+        return self.rebuild_from_documents(documents)
+
     def search_db(
         self,
         db,
@@ -173,6 +188,8 @@ class EmbeddingService:
         *,
         top_k: int = 10,
         min_score: float = 0.25,
+        corpus_id: str | None = None,
+        candidate_document_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Ensure the index represents the corpus and return ranked hits."""
 
@@ -180,7 +197,10 @@ class EmbeddingService:
 
         from app.db.models import Document
 
-        documents = db.execute(select(Document).order_by(Document.id)).scalars().all()
+        statement = select(Document)
+        if corpus_id is not None:
+            statement = statement.where(Document.corpus_id == corpus_id)
+        documents = db.execute(statement.order_by(Document.id)).scalars().all()
         current_signature = self._signature(documents)
 
         with self._lock:
@@ -195,24 +215,29 @@ class EmbeddingService:
             self.rebuild_from_documents(documents)
 
         documents_by_id = {self._document_id(document): document for document in documents}
-        results = self.search(query, top_k=top_k, min_score=min_score)
+        results = self.search(query, top_k=len(documents), min_score=min_score)
+        filtered_results = []
         for result in results:
             document = documents_by_id.get(result["document_id_internal"])
-            if document is None:
+            if document is None or (candidate_document_ids is not None and document.external_id not in candidate_document_ids):
                 continue
             result["document_id"] = document.external_id
             result["title"] = document.title
             result["snippet"] = self.build_snippet(document.content, query)
             del result["document_id_internal"]
+            result["rank"] = len(filtered_results) + 1
+            filtered_results.append(result)
+            if len(filtered_results) >= top_k:
+                break
 
         logger.info(
             'Embedding query="%s" candidates=%s results=%s top_score=%s',
             query,
             len(documents),
-            len(results),
-            results[0]["score"] if results else 0.0,
+            len(filtered_results),
+            filtered_results[0]["score"] if filtered_results else 0.0,
         )
-        return results
+        return filtered_results
 
     def search(
         self,
@@ -358,3 +383,20 @@ class EmbeddingService:
 
 
 embedding_service = EmbeddingService()
+_corpus_services: dict[str, EmbeddingService] = {}
+_corpus_services_lock = threading.RLock()
+
+
+def get_embedding_service(corpus_id: str) -> EmbeddingService:
+    """Return the persisted semantic index dedicated to one corpus."""
+
+    import re
+
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(corpus_id)).strip("-") or "default"
+    with _corpus_services_lock:
+        service = _corpus_services.get(safe_id)
+        if service is None:
+            root = Path(os.getenv("EMBEDDING_INDEX_DIR", "data/embeddings"))
+            service = EmbeddingService(index_dir=root / safe_id)
+            _corpus_services[safe_id] = service
+        return service

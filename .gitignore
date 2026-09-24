@@ -26,3 +26,6 @@ frontend/.env.*
 .vscode/
 .idea/
 *.log
+
+# Rebuildable index snapshots produced with archived experiment runs
+experiments/runs/**/index/

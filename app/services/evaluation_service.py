@@ -11,6 +11,18 @@ class EvaluationDatasetError(ValueError):
     """Raised when a relevance-judgement dataset is malformed."""
 
 
+def restrict_qrels_to_pool(
+    qrels: Mapping[str, int], candidate_document_ids: Iterable[Any]
+) -> dict[str, int]:
+    """Keep only judgments that can be retrieved under the experiment's pool."""
+    candidate_ids = {_as_document_id(value) for value in candidate_document_ids}
+    return {
+        _as_document_id(document_id): int(score)
+        for document_id, score in qrels.items()
+        if _as_document_id(document_id) in candidate_ids
+    }
+
+
 def _as_document_id(value: Any) -> str:
     document_id = str(value).strip()
     if not document_id:

@@ -26,7 +26,7 @@ const methods = [
     badge: "Indexado",
   },
   {
-    name: "TF-IDF",
+    name: "BM25",
     subtitle: "Lexical Retrieval",
     description: "Similaridade lexical baseada na distribuição dos termos do corpus.",
     icon: Search,
@@ -36,7 +36,7 @@ const methods = [
   {
     name: "Hybrid",
     subtitle: "Hybrid Retrieval",
-    description: "Combinação explicável dos scores de NER e TF-IDF com pesos ajustáveis.",
+    description: "Combinação explicável dos scores de NER e BM25 com pesos ajustáveis.",
     icon: Network,
     color: "text-amber-300",
     badge: "Disponível",
@@ -73,7 +73,7 @@ export function DashboardPage() {
         {[
           { label: "Documentos indexados", value: "—", detail: "Endpoint de métricas pendente", icon: FileText },
           { label: "Entidades indexadas", value: "—", detail: "Disponível após API de métricas", icon: Database },
-          { label: "Vocabulário TF-IDF", value: "—", detail: "Consulte a reconstrução do índice", icon: Sparkles },
+          { label: "Vocabulário BM25", value: "—", detail: "Consulte a reconstrução do índice", icon: Sparkles },
           { label: "Último experimento", value: "—", detail: "Avaliação ainda não exposta pela API", icon: FlaskConical },
         ].map((stat) => {
           const Icon = stat.icon;
@@ -148,7 +148,7 @@ export function DashboardPage() {
       <section className="mt-5 grid gap-5 md:grid-cols-3">
         {[
           { label: "API", value: health.isLoading ? "Verificando…" : health.isSuccess ? "Online" : "Offline", color: health.isSuccess ? "text-emerald-300" : "text-amber-300" },
-          { label: "Corpus", value: "Mesmo OCR para NER e TF-IDF", color: "text-indigo-300" },
+          { label: "Corpus", value: "Mesmo OCR para NER e BM25", color: "text-indigo-300" },
           { label: "Reprodutibilidade", value: "Pesos e Top-K explícitos", color: "text-violet-300" },
         ].map((item) => (
           <div key={item.label} className="flex items-center justify-between rounded-xl border border-border bg-surface/50 px-4 py-3">

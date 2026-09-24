@@ -1,8 +1,8 @@
-import { searchEmbeddings, searchHybrid, searchNER, searchTFIDF } from "./search";
+import { searchEmbeddings, searchHybrid, searchNER, searchBM25 } from "./search";
 import type { ExperimentResult, SearchResponse } from "../types";
 import { apiRequest } from "./client";
 
-export type ExperimentMethod = "ner" | "tfidf" | "hybrid" | "embeddings";
+export type ExperimentMethod = "ner" | "bm25" | "hybrid" | "embeddings";
 
 export interface ExperimentExecutionConfig {
   name: string;
@@ -10,7 +10,7 @@ export interface ExperimentExecutionConfig {
   methods: ExperimentMethod[];
   topK: number;
   nerWeight: number;
-  tfidfWeight: number;
+  bm25Weight: number;
   // Experiments keep score-zero candidates until the ranking is cut at K;
   // this reproduces the archived benchmark protocol without a retrieval
   // threshold hiding potentially relevant documents.
@@ -53,10 +53,10 @@ export interface ArchivedExperimentRun {
   ner_comparable: boolean;
   metrics: Record<string, Record<string, Record<string, number>>>;
   sweep?: {
-    best?: Record<string, { ner_weight: number; tfidf_weight: number; value: number }>;
+    best?: Record<string, { ner_weight: number; bm25_weight: number; value: number }>;
     weights?: Array<{
       ner_weight: number;
-      tfidf_weight: number;
+      bm25_weight: number;
       metrics: Record<string, Record<string, number>>;
     }>;
   };
@@ -73,15 +73,99 @@ export interface ArchivedExperimentRun {
   };
 }
 
+export interface ImportableExperimentCorpus {
+  id: string;
+  dataset: string;
+  description: string;
+  ready: boolean;
+  documents: number;
+  queries: number;
+  qrels: number;
+  candidate_pool_size?: number;
+  ner_comparable?: boolean;
+  metadata?: Record<string, unknown>;
+  queries_data: Array<{ query_id: string; text: string }>;
+  qrels_data: Array<{ query_id: string; document_id: string; score: number }>;
+}
+
+export interface PersistedCorpus {
+  id: string;
+  title: string;
+  description?: string;
+  active: boolean;
+  documents: number;
+  entities: number;
+  mentions: number;
+  indexes: Record<"ner" | "bm25" | "embeddings", boolean>;
+  ready_for_experiment: boolean;
+  queries: number;
+  qrels: number;
+  candidate_pool_size: number;
+  ner_comparable: boolean;
+}
+
+export interface PersistedCorpusActivation {
+  corpus_id: string;
+  dataset: string;
+  documents: number;
+  active: boolean;
+  reused: boolean;
+  indexes: Record<string, boolean>;
+  id?: string;
+  description?: string;
+  ready?: boolean;
+  queries?: number;
+  qrels?: number;
+  candidate_pool_size?: number;
+  ner_comparable?: boolean;
+  metadata?: Record<string, unknown>;
+  queries_data?: Array<{ query_id: string; text: string }>;
+  qrels_data?: Array<{ query_id: string; document_id: string; score: number }>;
+}
+
 export function listArchivedExperimentRuns() {
   return apiRequest<{ runs: ArchivedExperimentRun[] }>("/api/experiments/runs");
+}
+
+/** Loads recorded metrics and charts only; it does not activate or reindex a corpus. */
+export function getArchivedExperimentRun(runId: string) {
+  return apiRequest<ArchivedExperimentRun>(`/api/experiments/runs/${runId}`);
 }
 
 export function importArchivedExperimentRun(runId: string, activate = true) {
   return apiRequest<ArchivedExperimentRun>("/api/experiments/runs/import", {
     method: "POST",
-    body: JSON.stringify({ run_id: runId, activate }),
+    body: JSON.stringify({ run_id: runId, activate, lexical_method: "bm25" }),
   });
+}
+
+export function listImportableExperimentCorpora() {
+  return apiRequest<{ corpora: ImportableExperimentCorpus[] }>("/api/experiments/corpora");
+}
+
+export function importExperimentCorpus(corpusId: string) {
+  return apiRequest<{ status: string; activation: ImportableExperimentCorpus }>(
+    `/api/experiments/corpora/${encodeURIComponent(corpusId)}/import`,
+    { method: "POST" },
+  );
+}
+
+export function listPersistedCorpora() {
+  return apiRequest<{ corpora: PersistedCorpus[]; active_corpus_id: string }>("/api/experiments/collections");
+}
+
+export function activateExperimentCorpus(corpusId: string) {
+  return apiRequest<{ status: string; activation: PersistedCorpusActivation }>(
+    `/api/experiments/corpora/${encodeURIComponent(corpusId)}/activate`,
+    { method: "POST" },
+  );
+}
+
+export function reindexExperimentCorpus(corpusId: string) {
+  return apiRequest<{ status: string; corpus_id: string; reindexed: Record<string, unknown> }>(
+    `/api/experiments/corpora/${encodeURIComponent(corpusId)}/reindex`,
+    { method: "POST" },
+  );
 }
 
 export function loadExperimentDataset() {
@@ -95,7 +179,7 @@ export function importExperimentDataset(rebuildEmbeddings = true) {
     indexed: {
       documents: number;
       mentions: number;
-      tfidf_documents: number;
+      bm25_documents: number;
       embedding_documents: number;
     };
   }>("/api/experiments/dataset/import", {
@@ -135,7 +219,7 @@ export async function runExperiment(
   const queries = config.queries.map((query) => query.trim()).filter(Boolean);
   const candidateIds = config.candidateDocumentIds?.map(String);
   const candidateSet = candidateIds?.length ? new Set(candidateIds) : undefined;
-  const requestTopK = candidateSet ? candidateSet.size : config.topK;
+  const requestTopK = config.topK;
 
   // A full benchmark can contain dozens of queries. Running every query and
   // every method at once overloads the remote NER service and makes the
@@ -151,18 +235,19 @@ export async function runExperiment(
 
             if (method === "ner") {
               response = await searchNER(query, requestTopK, config.nerThreshold);
-            } else if (method === "tfidf") {
-              response = await searchTFIDF(query, requestTopK, config.minScore);
+            } else if (method === "bm25") {
+              response = await searchBM25(query, requestTopK, config.minScore, candidateIds);
             } else if (method === "embeddings") {
-              response = await searchEmbeddings(query, requestTopK, config.minScore);
+              response = await searchEmbeddings(query, requestTopK, config.minScore, candidateIds);
             } else {
               response = await searchHybrid(
                 query,
                 requestTopK,
                 config.nerWeight,
-                config.tfidfWeight,
+                config.bm25Weight,
                 config.minScore,
                 config.nerThreshold,
+                candidateIds,
               );
             }
 
@@ -182,13 +267,13 @@ export async function runExperiment(
           query,
           method,
           nerWeight: method === "hybrid" ? config.nerWeight : undefined,
-          tfidfWeight: method === "hybrid" ? config.tfidfWeight : undefined,
+          bm25Weight: method === "hybrid" ? config.bm25Weight : undefined,
           documentId: result.documentId,
           documentTitle: result.documentTitle,
           rank: index + 1,
           score: result.score,
           nerScore: result.nerScore,
-          tfidfScore: result.tfidfScore,
+          bm25Score: result.bm25Score,
           snippet: result.snippet,
           source: result.source,
           })),

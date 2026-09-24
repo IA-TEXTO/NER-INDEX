@@ -4,7 +4,7 @@ import {
   searchHybrid,
   searchNER,
   searchSeparate,
-  searchTFIDF,
+  searchBM25,
 } from "../api/search";
 import type { HybridConfig, RetrievalMethod } from "../types";
 
@@ -20,7 +20,7 @@ export function useSearch() {
       config: HybridConfig;
     }) => {
       if (method === "ner") return searchNER(query, config.topK, config.nerThreshold);
-      if (method === "tfidf") return searchTFIDF(query, config.topK, config.minScore);
+      if (method === "bm25") return searchBM25(query, config.topK, config.minScore);
       if (method === "embeddings") return searchEmbeddings(query, config.topK, config.minScore);
       if (method === "separate") {
         return searchSeparate(query, config.topK, config.nerThreshold, config.minScore);
@@ -29,7 +29,7 @@ export function useSearch() {
         query,
         config.topK,
         config.nerWeight,
-        config.tfidfWeight,
+        config.bm25Weight,
         config.minScore,
         config.nerThreshold,
       );

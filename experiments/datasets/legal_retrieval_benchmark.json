@@ -3,7 +3,7 @@
   "version": 2,
   "language": "pt-BR",
   "domain": "juridico-documental",
-  "description": "Benchmark sintético expandido para comparar NER, TF-IDF, Hybrid e embeddings em documentos jurídicos e administrativos em português.",
+  "description": "Benchmark sintético expandido para comparar NER, BM25, Hybrid e embeddings em documentos jurídicos e administrativos em português.",
   "annotation_policy": "Um documento é relevante quando contém evidência suficiente para responder à consulta, considerando pessoa, local, ato ou tema jurídico. A relevância é binária para Precision@K.",
   "recommended_k": [1, 3, 5, 10],
   "corpus_statistics": {

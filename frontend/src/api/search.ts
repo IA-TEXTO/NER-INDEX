@@ -12,6 +12,8 @@ interface RawNerResponse {
     id: string;
     title?: string;
     score?: number;
+    entity_score?: number;
+    entity_score_explanation?: SearchResult["entityScoreExplanation"];
     rank?: number;
     snippet?: string;
     matched_entities?: Array<{
@@ -24,12 +26,13 @@ interface RawNerResponse {
   resultados_entidades?: unknown[];
 }
 
-interface RawTfidfResponse {
+interface RawBM25Response {
   query: string;
   results: Array<{
     document_id: string;
     title?: string;
     score: number;
+    bm25_score: number;
     rank?: number;
     snippet?: string;
   }>;
@@ -50,24 +53,27 @@ interface RawEmbeddingResponse {
 interface RawCombinedResponse {
   query: string;
   mode: "hybrid";
-  weights: { ner: number; tfidf: number };
+  weights: { ner: number; bm25: number };
   results: Array<{
     document_id: string;
     title?: string;
     score: number;
     ner_score?: number;
-    tfidf_score?: number;
+    entity_score?: number;
+    entity_score_explanation?: SearchResult["entityScoreExplanation"];
+    bm25_score?: number;
+    bm25_raw_score?: number;
     ner_rank?: number;
-    tfidf_rank?: number;
+    bm25_rank?: number;
     rank?: number;
-    source?: "ner" | "tfidf" | "both";
+    source?: "ner" | "bm25" | "both";
     snippet?: string;
     matched_entities?: Array<{
       type?: string;
       value?: string;
       match_score?: number;
     }>;
-    explanation?: { ner?: string; tfidf?: string };
+    explanation?: { ner?: string; bm25?: string };
   }>;
   ner_analysis?: {
     entities_identified: string[];
@@ -81,6 +87,8 @@ function mapNerResult(result: RawNerResponse["documentos"][number]): SearchResul
     documentTitle: result.title,
     score: result.score ?? 0,
     nerScore: result.score ?? 0,
+    entityScore: result.entity_score,
+    entityScoreExplanation: result.entity_score_explanation,
     nerRank: result.rank,
     snippet: result.snippet,
     source: "ner",
@@ -91,15 +99,16 @@ function mapNerResult(result: RawNerResponse["documentos"][number]): SearchResul
   };
 }
 
-function mapTfidfResult(result: RawTfidfResponse["results"][number]): SearchResult {
+function mapBM25Result(result: RawBM25Response["results"][number]): SearchResult {
   return {
     documentId: result.document_id,
     documentTitle: result.title,
     score: result.score,
-    tfidfScore: result.score,
-    tfidfRank: result.rank,
+    bm25Score: result.score,
+    bm25RawScore: result.bm25_score,
+    bm25Rank: result.rank,
     snippet: result.snippet,
-    source: "tfidf",
+    source: "bm25",
   };
 }
 
@@ -121,19 +130,20 @@ export async function searchNER(query: string, topK = 10, threshold = 90) {
   } satisfies SearchResponse;
 }
 
-export async function searchTFIDF(query: string, topK = 10, minScore = 0.05) {
-  const response = await apiRequest<RawTfidfResponse>("/api/search/tfidf", {
+export async function searchBM25(query: string, topK = 10, minScore = 0.05, candidateDocumentIds?: string[]) {
+  const response = await apiRequest<RawBM25Response>("/api/search/bm25", {
     method: "POST",
     body: JSON.stringify({
       query,
       top_k: topK,
       min_score: minScore,
+      candidate_document_ids: candidateDocumentIds,
     }),
   });
   return {
     query: response.query,
-    mode: "tfidf" as const,
-    results: response.results.map(mapTfidfResult),
+    mode: "bm25" as const,
+    results: response.results.map(mapBM25Result),
     totalDocuments: response.results.length,
   } satisfies SearchResponse;
 }
@@ -149,13 +159,14 @@ function mapEmbeddingResult(result: RawEmbeddingResponse["results"][number]): Se
   };
 }
 
-export async function searchEmbeddings(query: string, topK = 10, minScore = 0.25) {
+export async function searchEmbeddings(query: string, topK = 10, minScore = 0.25, candidateDocumentIds?: string[]) {
   const response = await apiRequest<RawEmbeddingResponse>("/api/search/embeddings", {
     method: "POST",
     body: JSON.stringify({
       query,
       top_k: topK,
       min_score: minScore,
+      candidate_document_ids: candidateDocumentIds,
     }),
   });
   return {
@@ -177,9 +188,10 @@ export async function searchHybrid(
   query: string,
   topK = 10,
   nerWeight = 0.5,
-  tfidfWeight = 0.5,
+  bm25Weight = 0.5,
   minScore = 0.05,
   nerThreshold = 90,
+  candidateDocumentIds?: string[],
 ) {
   const response = await apiRequest<RawCombinedResponse>("/api/search/combined", {
     method: "POST",
@@ -189,8 +201,9 @@ export async function searchHybrid(
       top_k: topK,
       min_score: minScore,
       ner_threshold: nerThreshold,
+      candidate_document_ids: candidateDocumentIds,
       ner_weight: nerWeight,
-      tfidf_weight: tfidfWeight,
+      bm25_weight: bm25Weight,
     }),
   });
   return {
@@ -202,9 +215,12 @@ export async function searchHybrid(
       documentTitle: result.title,
       score: result.score,
       nerScore: result.ner_score,
-      tfidfScore: result.tfidf_score,
+      entityScore: result.entity_score,
+      entityScoreExplanation: result.entity_score_explanation,
+      bm25Score: result.bm25_score,
+      bm25RawScore: result.bm25_raw_score,
       nerRank: result.ner_rank,
-      tfidfRank: result.tfidf_rank,
+      bm25Rank: result.bm25_rank,
       rank: result.rank,
       source: result.source,
       snippet: result.snippet,
@@ -241,9 +257,9 @@ export async function searchSeparate(
   });
 }
 
-export async function rebuildTfidf() {
+export async function rebuildBM25() {
   return apiRequest<{ status: string; index: Record<string, unknown> }>(
-    "/api/search/tfidf/rebuild",
+    "/api/search/bm25/rebuild",
     { method: "POST" },
   );
 }

@@ -2,12 +2,20 @@ import os
 import json
 import csv
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
 
 from app.services.evaluation_service import EvaluationDatasetError, load_evaluation_dataset
+from app.db.database import get_db
+from app.db.models import Corpus, Document, Entity, EntityMention
+from app.services.bm25_service import get_bm25_service
+from app.services.corpus_service import corpus_service
+from app.services.embedding_service import get_embedding_service
+from app.db.migrations import move_corpus_index_files
 
 
 router = APIRouter(
@@ -23,6 +31,7 @@ class DatasetImportRequest(BaseModel):
 class ArchivedRunImportRequest(BaseModel):
     run_id: str
     activate: bool = True
+    lexical_method: Literal["bm25"] = "bm25"
 
 
 def _dataset_path() -> Path:
@@ -42,19 +51,262 @@ def _reports_root() -> Path:
     return Path(os.getenv("EXPERIMENT_REPORTS_PATH", "reports"))
 
 
-def _benchmark_source(run_id: str) -> tuple[Path, str]:
+def _benchmark_source(run_id: str) -> tuple[Path, str, str]:
     dataset_dir = Path(run_id).name
     sources = {
-        "quati": (Path("data/benchmarks/quati_entity"), "Quati-entity-queries"),
-        "dbpedia_entity": (Path("data/benchmarks/dbpedia_entity"), "DBpedia-Entity-v2-dev"),
+        "quati": (Path("data/benchmarks/quati_entity"), "Quati-entity-queries", "quati_bm25"),
+        "quati_bm25": (Path("data/benchmarks/quati_entity"), "Quati-entity-queries-BM25", "quati_bm25"),
+        "quati_entity_index_score": (Path("data/benchmarks/quati_entity"), "Quati-entity-queries-BM25", "quati_bm25"),
+        "quati_entity_score_saturated": (Path("data/benchmarks/quati_entity"), "Quati-entity-queries-BM25", "quati_bm25"),
+        "dbpedia_entity": (Path("data/benchmarks/dbpedia_entity"), "DBpedia-Entity-v2-dev", "dbpedia_entity"),
+        "ulysses_rf": (Path("data/benchmarks/ulysses_rf"), "Ulysses-RFCorpus", "ulysses_rf"),
     }
     source = sources.get(dataset_dir)
     if source is None:
         raise HTTPException(status_code=400, detail="Dataset da execução não possui importador seguro.")
-    source_dir, dataset_id = source
+    source_dir, dataset_id, corpus_id = source
     if not (source_dir / "corpus.jsonl").exists():
         raise HTTPException(status_code=503, detail=f"Corpus do experimento não encontrado: {source_dir}")
-    return source_dir, dataset_id
+    return source_dir, dataset_id, corpus_id
+
+
+def _importable_corpora() -> dict[str, dict[str, Any]]:
+    return {
+        "ulysses_rf": {
+            "dataset": "Ulysses-RFCorpus",
+            "source_dir": Path("data/benchmarks/ulysses_rf"),
+            "description": "Projetos legislativos da Câmara dos Deputados selecionados pelos julgamentos de relevance feedback.",
+        },
+    }
+
+
+def _evaluation_corpora() -> dict[str, dict[str, Any]]:
+    """Protocols whose queries and qrels can be replayed from a saved corpus.
+
+    A corpus and its evaluation protocol are separate concerns: the database
+    stores the documents and indexes, while the versioned CSV files preserve
+    the queries and relevance judgments used to calculate the metrics.
+    """
+
+    return {
+        "quati_bm25": {
+            "dataset": "Quati-entity-queries-BM25",
+            "source_dir": Path("data/benchmarks/quati_entity"),
+            "description": "Consultas em português com julgamentos de relevância e pool comum para NER, BM25, Hybrid e embeddings.",
+        },
+        **_importable_corpora(),
+    }
+
+
+def _corpus_payload(
+    corpus_id: str,
+    metadata: dict[str, Any] | None = None,
+    *,
+    include_details: bool = True,
+) -> dict[str, Any]:
+    corpus = _evaluation_corpora().get(corpus_id)
+    if corpus is None:
+        raise HTTPException(status_code=404, detail="Corpus experimental não encontrado.")
+    source_dir: Path = corpus["source_dir"]
+    manifest = _read_json(source_dir / "selection_manifest.json", {})
+    queries = _read_csv(source_dir / "queries.csv")
+    qrels = _read_csv(source_dir / "qrels.csv")
+    return {
+        "id": corpus_id,
+        "dataset": corpus["dataset"],
+        "description": corpus["description"],
+        "ready": (source_dir / "corpus.jsonl").exists(),
+        "documents": manifest.get("corpus_documents", 0),
+        "queries": len(queries),
+        "qrels": len(qrels),
+        "metadata": metadata or manifest,
+        "queries_data": ([{"query_id": row.get("ID", ""), "text": row.get("TEXT", "")} for row in queries] if include_details else []),
+        "qrels_data": ([
+            {"query_id": row.get("QUERY_ID", ""), "document_id": row.get("DOC_ID", ""), "score": int(row.get("SCORE", "0") or 0)}
+            for row in qrels
+        ] if include_details else []),
+    }
+
+
+def _activation_payload(db: Session, corpus_id: str, *, reused: bool = False) -> dict[str, Any]:
+    corpus = db.get(Corpus, corpus_service.normalize_id(corpus_id))
+    if corpus is None:
+        raise HTTPException(status_code=404, detail="Corpus não encontrado no banco.")
+    documents = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == corpus.id)) or 0)
+    indexes = _index_state(db, corpus.id, documents=documents)
+    return {
+        "corpus_id": corpus.id,
+        "dataset": corpus.title,
+        "documents": documents,
+        "active": bool(corpus.is_active),
+        "reused": reused,
+        "indexes": indexes,
+    }
+
+
+def _persisted_document_count(service: Any) -> int | None:
+    """Read index metadata without loading a full lexical/vector index."""
+
+    try:
+        metadata_path = service.index_dir / service.METADATA_FILENAME
+        return int(_read_json(metadata_path, {}).get("documents"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _index_state(db: Session, corpus_id: str, *, documents: int | None = None) -> dict[str, bool]:
+    """Return whether the three persisted representations match this corpus."""
+
+    if documents is None:
+        documents = int(db.scalar(
+            select(func.count()).select_from(Document).where(Document.corpus_id == corpus_id)
+        ) or 0)
+    if documents == 0:
+        return {"ner": True, "bm25": True, "embeddings": True}
+
+    mentions = int(db.scalar(
+        select(func.count()).select_from(EntityMention)
+        .join(Document, EntityMention.document_id == Document.id)
+        .where(Document.corpus_id == corpus_id)
+    ) or 0)
+    bm25 = get_bm25_service(corpus_id)
+    embeddings = get_embedding_service(corpus_id)
+    bm25_persisted = bool(bm25.status()["persisted"])
+    embeddings_persisted = bool(embeddings.status()["persisted"])
+    return {
+        # A non-empty corpus without mentions has never passed through the
+        # entity indexer. A corpus may legitimately contain documents without
+        # entities, but a complete corpus will still have at least one mention.
+        "ner": mentions > 0,
+        "bm25": bm25_persisted and _persisted_document_count(bm25) == documents,
+        "embeddings": embeddings_persisted and _persisted_document_count(embeddings) == documents,
+    }
+
+
+def _ensure_missing_indexes(db: Session, corpus_id: str) -> tuple[dict[str, bool], list[str]]:
+    """Build only representations absent from a persisted corpus.
+
+    This keeps activation cheap for a ready corpus while making an incomplete
+    corpus safe to select from the Experiments page.
+    """
+
+    state = _index_state(db, corpus_id)
+    rebuilt: list[str] = []
+    try:
+        if not state["ner"]:
+            from scripts.rebuild_ner_index import rebuild_ner_index_for_corpus
+
+            rebuild_ner_index_for_corpus(db, corpus_id, concurrency=16, retries=2)
+            rebuilt.append("ner")
+        if not state["bm25"]:
+            get_bm25_service(corpus_id).rebuild_for_corpus(db, corpus_id)
+            rebuilt.append("bm25")
+        if not state["embeddings"]:
+            get_embedding_service(corpus_id).rebuild_for_corpus(db, corpus_id)
+            rebuilt.append("embeddings")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Não foi possível completar os índices do corpus: {exc}") from exc
+    return _index_state(db, corpus_id), rebuilt
+
+
+def _evaluation_activation_payload(db: Session, corpus_id: str, *, reused: bool = False) -> dict[str, Any]:
+    """Return an active corpus plus its reusable query/qrel protocol, if any."""
+
+    normalized_id = corpus_service.normalize_id(corpus_id)
+    activation = _activation_payload(db, normalized_id, reused=reused)
+    if normalized_id not in _evaluation_corpora():
+        return activation
+    stored = db.get(Corpus, normalized_id)
+    metadata = json.loads(stored.metadata_json or "{}") if stored is not None else {}
+    if not metadata.get("ner_document_ids"):
+        candidate_ids = [str(value) for value in db.execute(
+            select(Document.external_id)
+            .join(EntityMention, EntityMention.document_id == Document.id)
+            .where(Document.corpus_id == normalized_id)
+            .distinct()
+            .order_by(Document.external_id)
+        ).scalars()]
+        metadata.update({
+            "corpus_id": normalized_id,
+            "candidate_documents": len(candidate_ids),
+            "ner_document_ids": candidate_ids,
+            "ner_comparable": bool(candidate_ids),
+        })
+        if stored is not None:
+            stored.metadata_json = json.dumps(metadata, ensure_ascii=False)
+            db.commit()
+    payload = _corpus_payload(normalized_id, metadata)
+    payload.update(activation)
+    payload["candidate_pool_size"] = int(metadata.get("candidate_documents", 0))
+    payload["ner_comparable"] = bool(metadata.get("ner_comparable"))
+    return payload
+
+
+def _collection_payload(db: Session, item: dict[str, Any]) -> dict[str, Any]:
+    """Small catalog entry for the UI; never send the full candidate ID list."""
+
+    corpus_id = str(item["id"])
+    metadata = item.get("metadata") or {}
+    source = _evaluation_corpora().get(corpus_id)
+    queries = _read_csv(source["source_dir"] / "queries.csv") if source else []
+    qrels = _read_csv(source["source_dir"] / "qrels.csv") if source else []
+    indexes = _index_state(db, corpus_id, documents=int(item["documents"]))
+    return {
+        "id": corpus_id,
+        "title": item["title"],
+        "description": item.get("description") or "",
+        "active": bool(item["active"]),
+        "documents": int(item["documents"]),
+        "entities": int(item["entities"]),
+        "mentions": int(item["mentions"]),
+        "indexes": indexes,
+        "ready_for_experiment": bool(queries and qrels and all(indexes.values())),
+        "queries": len(queries),
+        "qrels": len(qrels),
+        "candidate_pool_size": int(metadata.get("candidate_documents", 0)),
+        "ner_comparable": bool(metadata.get("ner_comparable", False)),
+    }
+
+
+def _adopt_legacy_default_if_matching(db: Session, corpus_id: str, corpus: dict[str, Any]) -> dict[str, Any] | None:
+    """Preserve an already-indexed Ulysses collection imported before corpus isolation.
+
+    The original importer used the only available collection, now named
+    ``default``.  A matching document count lets this upgrade relabel that
+    collection and move its artifacts without making 8,570 NER calls again.
+    """
+
+    if corpus_id != "ulysses_rf" or db.get(Corpus, corpus_id) is not None:
+        return None
+    legacy_count = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == "default")) or 0)
+    expected_count = int(_read_json(corpus["source_dir"] / "selection_manifest.json", {}).get("corpus_documents", 0))
+    if not legacy_count or legacy_count != expected_count:
+        return None
+    metadata = _read_json(corpus["source_dir"] / "selection_manifest.json", {})
+    corpus_service.get_or_create(
+        db,
+        corpus_id,
+        title=corpus["dataset"],
+        description=corpus["description"],
+        metadata=metadata,
+    )
+    db.execute(update(Document).where(Document.corpus_id == "default").values(corpus_id=corpus_id))
+    db.execute(update(Entity).where(Entity.corpus_id == "default").values(corpus_id=corpus_id))
+    db.execute(update(Corpus).where(Corpus.id == "default").values(is_active=False))
+    db.execute(update(Corpus).where(Corpus.id == corpus_id).values(is_active=True))
+    db.commit()
+    move_corpus_index_files("default", corpus_id)
+    candidate_ids = [str(value) for value in db.execute(
+        select(Document.external_id).join(EntityMention, EntityMention.document_id == Document.id)
+        .where(Document.corpus_id == corpus_id).distinct().order_by(Document.external_id)
+    ).scalars()]
+    metadata = {**metadata, "corpus_id": corpus_id, "candidate_documents": len(candidate_ids), "ner_document_ids": candidate_ids,
+                "ner_comparable": bool(candidate_ids), "adopted_legacy_default": True}
+    adopted = db.get(Corpus, corpus_id)
+    if adopted is not None:
+        adopted.metadata_json = json.dumps(metadata, ensure_ascii=False)
+        db.commit()
+    return metadata
 
 
 def _safe_run_path(run_id: str) -> tuple[str, Path]:
@@ -129,6 +381,42 @@ def _load_archived_run(run_id: str, *, include_details: bool = True) -> dict[str
     return result
 
 
+def _validate_bm25_run_against_source(run_id: str, run_dir: Path, source_dir: Path) -> None:
+    """Prevent activating a legacy TF-IDF run under the BM25 protocol."""
+    metadata = _read_json(run_dir / "import_metadata.json", {})
+    benchmark = _read_json(run_dir / "benchmark_results.json", {})
+    lexical_method = str(metadata.get("lexical_method", benchmark.get("lexical_method", ""))).lower()
+    if "bm25" not in lexical_method:
+        raise HTTPException(
+            status_code=409,
+            detail="Esta execução foi produzida com outro método lexical; importe uma execução arquivada BM25.",
+        )
+
+    run_queries = _read_csv(run_dir / "queries.csv")
+    run_qrels = _read_csv(run_dir / "qrels.csv")
+    source_queries = _read_csv(source_dir / "queries.csv")
+    source_qrels = _read_csv(source_dir / "qrels.csv")
+    if not run_queries or not run_qrels or not source_queries or not source_qrels:
+        raise HTTPException(status_code=409, detail="A execução e o dataset precisam conter queries.csv e qrels.csv.")
+
+    def query_pairs(rows: list[dict[str, str]]) -> set[tuple[str, str]]:
+        return {(row.get("ID", "").strip(), row.get("TEXT", "").strip()) for row in rows}
+
+    def qrel_triples(rows: list[dict[str, str]]) -> set[tuple[str, str, int]]:
+        try:
+            return {
+                (row.get("QUERY_ID", "").strip(), row.get("DOC_ID", "").strip(), int(row.get("SCORE", "0") or 0))
+                for row in rows
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail="Qrels contém score inválido.") from exc
+
+    if query_pairs(run_queries) != query_pairs(source_queries):
+        raise HTTPException(status_code=409, detail="As consultas arquivadas não correspondem ao dataset que seria ativado.")
+    if qrel_triples(run_qrels) != qrel_triples(source_qrels):
+        raise HTTPException(status_code=409, detail="Os qrels arquivados não correspondem ao dataset que seria ativado.")
+
+
 @router.get("/dataset")
 def get_experiment_dataset():
     """Return the versioned benchmark used by the Experiments page."""
@@ -140,7 +428,7 @@ def get_experiment_dataset():
 
 
 @router.post("/dataset/import")
-def import_experiment_dataset(request: DatasetImportRequest):
+def import_experiment_dataset(request: DatasetImportRequest, db: Session = Depends(get_db)):
     """Index the benchmark corpus before running a comparison."""
 
     try:
@@ -150,6 +438,7 @@ def import_experiment_dataset(request: DatasetImportRequest):
             _dataset_path(),
             rebuild_embeddings=request.rebuild_embeddings,
         )
+        corpus_service.activate(db, stats["corpus_id"])
     except Exception as exc:
         raise HTTPException(
             status_code=503,
@@ -161,6 +450,99 @@ def import_experiment_dataset(request: DatasetImportRequest):
         "dataset": str(_dataset_path()),
         "indexed": stats,
     }
+
+
+@router.get("/corpora")
+def list_importable_corpora():
+    """List complete external corpora that can be activated from the UI."""
+
+    return {"corpora": [
+        _corpus_payload(corpus_id, include_details=False)
+        for corpus_id in _importable_corpora()
+    ]}
+
+
+@router.get("/collections")
+def list_persisted_collections(db: Session = Depends(get_db)):
+    """List the isolated corpora already stored in PostgreSQL."""
+
+    return {
+        "corpora": [
+            _collection_payload(db, item)
+            for item in corpus_service.list(db)
+            if int(item["documents"]) > 0
+        ],
+        "active_corpus_id": corpus_service.active_id(db),
+    }
+
+
+@router.post("/corpora/{corpus_id}/activate")
+def activate_corpus(corpus_id: str, db: Session = Depends(get_db)):
+    """Select a corpus and complete only indexes missing from disk/database."""
+
+    try:
+        normalized_id = corpus_service.normalize_id(corpus_id)
+        if db.get(Corpus, normalized_id) is None:
+            raise LookupError("Corpus não encontrado.")
+        _, rebuilt = _ensure_missing_indexes(db, normalized_id)
+        corpus_service.activate(db, normalized_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    activation = _evaluation_activation_payload(db, normalized_id, reused=not bool(rebuilt))
+    activation["indexes_completed"] = rebuilt
+    return {"status": "ok", "activation": activation}
+
+
+@router.post("/corpora/{corpus_id}/reindex")
+def reindex_corpus(corpus_id: str, db: Session = Depends(get_db)):
+    """Explicitly rebuild NER, BM25 and embeddings for one saved corpus."""
+
+    normalized_id = corpus_service.normalize_id(corpus_id)
+    if db.get(Corpus, normalized_id) is None:
+        raise HTTPException(status_code=404, detail="Corpus não encontrado no banco.")
+    try:
+        from scripts.rebuild_ner_index import rebuild_ner_index_for_corpus
+
+        ner = rebuild_ner_index_for_corpus(db, normalized_id, concurrency=16, retries=2)
+        bm25 = get_bm25_service(normalized_id).rebuild_for_corpus(db, normalized_id)
+        embeddings = get_embedding_service(normalized_id).rebuild_for_corpus(db, normalized_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Não foi possível reindexar o corpus: {exc}") from exc
+    return {"status": "ok", "corpus_id": normalized_id, "reindexed": {"ner": ner, "bm25": bm25, "embeddings": embeddings}}
+
+
+@router.post("/corpora/{corpus_id}/import")
+def import_corpus(corpus_id: str, db: Session = Depends(get_db)):
+    """Activate a prepared corpus in the API database and build all indexes."""
+
+    corpus = _importable_corpora().get(corpus_id)
+    if corpus is None:
+        raise HTTPException(status_code=404, detail="Corpus experimental não encontrado.")
+    source_dir: Path = corpus["source_dir"]
+    if not (source_dir / "corpus.jsonl").exists():
+        raise HTTPException(status_code=503, detail="Corpus ainda não foi preparado no servidor.")
+    stored_id = corpus_service.normalize_id(corpus_id)
+    adopted_metadata = _adopt_legacy_default_if_matching(db, stored_id, corpus)
+    if adopted_metadata is not None:
+        return {"status": "ok", "activation": _evaluation_activation_payload(db, stored_id, reused=True)}
+    stored_documents = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == stored_id)) or 0)
+    if db.get(Corpus, stored_id) is not None and stored_documents:
+        corpus_service.activate(db, stored_id)
+        return {"status": "ok", "activation": _evaluation_activation_payload(db, stored_id, reused=True)}
+    try:
+        from scripts.import_normalized_benchmark import import_benchmark
+
+        metadata = import_benchmark(
+            source_dir,
+            dataset_id=corpus["dataset"],
+            corpus_id=stored_id,
+            ner_concurrency=16,
+            ner_retries=2,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Não foi possível importar o corpus: {exc}") from exc
+    corpus_service.activate(db, stored_id)
+    return {"status": "ok", "activation": _evaluation_activation_payload(db, stored_id)}
 
 
 @router.get("/runs")
@@ -176,7 +558,10 @@ def list_archived_runs():
         run_dir = result_path.parent
         run_id = str(run_dir.relative_to(root))
         loaded = _load_archived_run(run_id, include_details=False)
-        runs.append(loaded)
+        # The running system uses BM25. Old TF-IDF artifacts remain on disk for
+        # provenance, but cannot be replayed as current experimental results.
+        if "bm25" in loaded.get("metrics", {}):
+            runs.append(loaded)
     return {"runs": runs}
 
 
@@ -188,7 +573,7 @@ def get_archived_run(run_id: str):
 
 
 @router.post("/runs/import")
-def import_archived_run(request: ArchivedRunImportRequest):
+def import_archived_run(request: ArchivedRunImportRequest, db: Session = Depends(get_db)):
     """Load a saved run and activate its exact corpus/index set for replay."""
 
     result = _load_archived_run(request.run_id)
@@ -199,17 +584,36 @@ def import_archived_run(request: ArchivedRunImportRequest):
     try:
         from scripts.import_normalized_benchmark import import_benchmark
 
-        source_dir, dataset_id = _benchmark_source(request.run_id)
+        source_dir, dataset_id, corpus_id = _benchmark_source(request.run_id)
+        _, run_dir = _safe_run_path(request.run_id)
+        _validate_bm25_run_against_source(request.run_id, run_dir, source_dir)
+        corpus_id = corpus_service.normalize_id(corpus_id)
+        stored_documents = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == corpus_id)) or 0)
+        if db.get(Corpus, corpus_id) is not None and stored_documents:
+            _, rebuilt = _ensure_missing_indexes(db, corpus_id)
+            corpus_service.activate(db, corpus_id)
+            activation = _evaluation_activation_payload(db, corpus_id, reused=not bool(rebuilt))
+            activation["indexes_completed"] = rebuilt
+            result["activation"] = {
+                "status": "ok",
+                "dataset": dataset_id,
+                "lexical_method": request.lexical_method,
+                **activation,
+            }
+            return result
         result["activation"] = {
             "status": "ok",
             "dataset": dataset_id,
+            "lexical_method": request.lexical_method,
             "indexes": import_benchmark(
                 source_dir,
                 dataset_id=dataset_id,
+                corpus_id=corpus_id,
                 ner_concurrency=16,
                 ner_retries=1,
             ),
         }
+        corpus_service.activate(db, corpus_id)
     except HTTPException:
         raise
     except Exception as exc:

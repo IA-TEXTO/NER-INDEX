@@ -1,0 +1,60 @@
+{
+  "dataset": "Ulysses-RFCorpus",
+  "source_dir": "/app/data/benchmarks/ulysses_rf",
+  "executed_at_utc": "2026-09-22T12:36:52.964515+00:00",
+  "documents": 8570,
+  "ner": {
+    "ner_documents_processed": 8570,
+    "ner_documents_failed": 0,
+    "ner_entities": 15497,
+    "ner_mentions": 22704
+  },
+  "coverage": {
+    "documents_with_any_entity": 6468,
+    "documents_with_any_entity_rate": 0.754726,
+    "documents_with_person": 6181,
+    "documents_with_person_rate": 0.721237,
+    "documents_with_local": 1501,
+    "documents_with_local_rate": 0.175146,
+    "documents_with_person_and_local": 1214,
+    "documents_with_person_and_local_rate": 0.141657
+  },
+  "per_entity_type": {
+    "LOCAL": {
+      "entities": 1396,
+      "mentions": 5506,
+      "documents": 1501
+    },
+    "PESSOA": {
+      "entities": 6300,
+      "mentions": 17198,
+      "documents": 6181
+    }
+  },
+  "selection_manifest": {
+    "dataset": "Ulysses-RFCorpus",
+    "source_repository": "https://github.com/ulysses-camara/Ulysses-RFCorpus",
+    "source_doi": "https://doi.org/10.1007/s10579-024-09767-3",
+    "selection": "Todos os projetos citados em user_feedback ou extra_results; extra_results recebe relevância 2.",
+    "queries": 692,
+    "requested_documents": 8914,
+    "corpus_documents": 8570,
+    "missing_documents": 344,
+    "qrels": 9878,
+    "relevance_mapping": {
+      "i": 0,
+      "pr": 1,
+      "r": 2,
+      "extra_results": 2
+    }
+  },
+  "methodology": {
+    "text_source": "Corpus text field, without OCR transformation.",
+    "index": "NER entities and mentions rebuilt in an isolated PostgreSQL database.",
+    "labels_checked": [
+      "PESSOA",
+      "LOCAL"
+    ],
+    "note": "Coverage measures NER mentions, not gold-standard entity-extraction precision."
+  }
+}

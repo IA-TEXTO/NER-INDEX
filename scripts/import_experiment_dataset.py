@@ -17,10 +17,11 @@ from sqlalchemy import delete, select
 
 from app.db.database import SessionLocal
 from app.db.models import Document, EntityMention
-from app.services.embedding_service import embedding_service
+from app.services.embedding_service import get_embedding_service
 from app.services.evaluation_service import load_evaluation_dataset
 from app.services.index_service import IndexService
-from app.services.tfidf_service import tfidf_service
+from app.services.bm25_service import get_bm25_service
+from app.services.corpus_service import corpus_service
 
 
 def _entity_positions(text: str, value: str) -> list[tuple[int, int]]:
@@ -30,10 +31,12 @@ def _entity_positions(text: str, value: str) -> list[tuple[int, int]]:
     ]
 
 
-def import_dataset(dataset_path: Path, rebuild_embeddings: bool = False) -> dict[str, int]:
+def import_dataset(dataset_path: Path, rebuild_embeddings: bool = False, corpus_id: str = "legal-benchmark") -> dict[str, int]:
     dataset = load_evaluation_dataset(dataset_path)
     db = SessionLocal()
-    index_service = IndexService(db)
+    collection_id = corpus_service.normalize_id(corpus_id)
+    corpus_service.get_or_create(db, collection_id, title="Benchmark jurídico sintético", description="Corpus controlado de validação.")
+    index_service = IndexService(db, collection_id)
     imported = 0
     mentions = 0
 
@@ -42,11 +45,12 @@ def import_dataset(dataset_path: Path, rebuild_embeddings: bool = False) -> dict
             external_id = str(item["document_id"])
             text = str(item["text"])
             document = db.execute(
-                select(Document).where(Document.external_id == external_id)
+                select(Document).where(Document.corpus_id == collection_id, Document.external_id == external_id)
             ).scalar_one_or_none()
 
             if document is None:
                 document = Document(
+                    corpus_id=collection_id,
                     external_id=external_id,
                     title=item.get("title") or external_id,
                     content=text,
@@ -88,15 +92,16 @@ def import_dataset(dataset_path: Path, rebuild_embeddings: bool = False) -> dict
             imported += 1
 
         db.commit()
-        tfidf_stats = tfidf_service.rebuild(db)
+        bm25_stats = get_bm25_service(collection_id).rebuild_for_corpus(db, collection_id)
         embedding_stats = None
         if rebuild_embeddings:
-            embedding_stats = embedding_service.rebuild(db)
+            embedding_stats = get_embedding_service(collection_id).rebuild_for_corpus(db, collection_id)
 
         return {
+            "corpus_id": collection_id,
             "documents": imported,
             "mentions": mentions,
-            "tfidf_documents": int(tfidf_stats["documents"]),
+            "bm25_documents": int(bm25_stats["documents"]),
             "embedding_documents": int(embedding_stats["documents"])
             if embedding_stats
             else 0,

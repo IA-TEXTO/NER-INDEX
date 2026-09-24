@@ -3,7 +3,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.services.embedding_service import embedding_service
+from app.services.embedding_service import get_embedding_service
+from app.services.corpus_service import corpus_service
 
 
 router = APIRouter(
@@ -21,6 +22,8 @@ class EmbeddingSearchRequest(BaseModel):
         le=1.0,
         description="Score mínimo experimental de similaridade semântica",
     )
+    corpus_id: str | None = None
+    candidate_document_ids: list[str] | None = Field(default=None, max_length=10000)
 
 
 @router.post("/embeddings")
@@ -29,11 +32,15 @@ def search_embeddings(
     db: Session = Depends(get_db),
 ):
     try:
+        corpus_id = request.corpus_id or corpus_service.active_id(db)
+        embedding_service = get_embedding_service(corpus_id)
         results = embedding_service.search_db(
             db,
             request.query,
             top_k=request.top_k,
             min_score=request.min_score,
+            corpus_id=corpus_id,
+            candidate_document_ids=set(request.candidate_document_ids) if request.candidate_document_ids else None,
         )
     except Exception as exc:
         raise HTTPException(
@@ -45,6 +52,7 @@ def search_embeddings(
         "query": request.query,
         "top_k": request.top_k,
         "min_score": request.min_score,
+        "corpus_id": corpus_id,
         "model_name": embedding_service.model_name,
         "results": results,
     }
@@ -53,7 +61,9 @@ def search_embeddings(
 @router.post("/embeddings/rebuild")
 def rebuild_embeddings(db: Session = Depends(get_db)):
     try:
-        stats = embedding_service.rebuild(db)
+        corpus_id = corpus_service.active_id(db)
+        embedding_service = get_embedding_service(corpus_id)
+        stats = embedding_service.rebuild_for_corpus(db, corpus_id)
     except Exception as exc:
         raise HTTPException(
             status_code=503,
@@ -61,11 +71,14 @@ def rebuild_embeddings(db: Session = Depends(get_db)):
         ) from exc
     return {
         "status": "ok",
+        "corpus_id": corpus_id,
         "model_name": embedding_service.model_name,
         "index": stats,
     }
 
 
 @router.get("/embeddings/status")
-def embeddings_status():
-    return embedding_service.status()
+def embeddings_status(db: Session = Depends(get_db)):
+    corpus_id = corpus_service.active_id(db)
+    embedding_service = get_embedding_service(corpus_id)
+    return {"corpus_id": corpus_id, **embedding_service.status()}

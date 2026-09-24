@@ -12,6 +12,18 @@ export class ApiError extends Error {
   }
 }
 
+function errorMessage(detail: unknown, fallback: string): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((item) => {
+      if (item && typeof item === "object" && "msg" in item) return String(item.msg);
+      return JSON.stringify(item);
+    }).join("; ") || fallback;
+  }
+  if (detail && typeof detail === "object" && "message" in detail) return String(detail.message);
+  return fallback;
+}
+
 export async function apiRequest<T>(
   path: string,
   init: RequestInit = {},
@@ -39,7 +51,7 @@ export async function apiRequest<T>(
   if (!response.ok) {
     const message =
       typeof body === "object" && body && "detail" in body
-        ? String(body.detail)
+        ? errorMessage(body.detail, "A API retornou o erro " + response.status + ".")
         : "A API retornou o erro " + response.status + ".";
     throw new ApiError(message, response.status, body);
   }

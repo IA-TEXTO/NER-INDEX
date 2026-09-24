@@ -5,8 +5,9 @@ from app.db.models import Document, Entity, EntityMention
 from app.services.entity_normalizer import EntityNormalizer
 
 class IndexService:
-    def __init__(self, db):
+    def __init__(self, db, corpus_id="default"):
         self.db = db
+        self.corpus_id = corpus_id
         self.normalizer = EntityNormalizer()
 
     def _fuzzy_match(self, entity_type, value):
@@ -24,6 +25,7 @@ class IndexService:
 
         exact = self.db.execute(
             select(Entity).where(
+                Entity.corpus_id == self.corpus_id,
                 Entity.type == entity_type,
                 Entity.normalized_value == normalized,
             )
@@ -41,6 +43,7 @@ class IndexService:
 
         candidates = self.db.execute(
             select(Entity).where(
+                Entity.corpus_id == self.corpus_id,
                 Entity.type == entity_type
             )
         ).scalars().all()
@@ -130,6 +133,7 @@ class IndexService:
 
         exact = self.db.execute(
             select(Entity).where(
+                Entity.corpus_id == self.corpus_id,
                 Entity.type == entity_type,
                 Entity.normalized_value == normalized,
             )
@@ -155,6 +159,7 @@ class IndexService:
             return entity, fuzzy
 
         entity = Entity(
+            corpus_id=self.corpus_id,
             type=entity_type,
             value=value,
             normalized_value=normalized,
@@ -183,6 +188,7 @@ class IndexService:
         file_path=None,
     ):
         doc = Document(
+            corpus_id=self.corpus_id,
             external_id=external_id,
             title=title,
             content=content,

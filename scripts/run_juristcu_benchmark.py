@@ -8,23 +8,25 @@ import asyncio
 import csv
 import json
 import math
+import shutil
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db.database import SessionLocal
 from app.db.models import Document, Entity, EntityMention
-from app.services.embedding_service import embedding_service
-from app.services.evaluation_service import evaluate_ranking
-from app.services.entity_normalizer import EntityNormalizer
+from app.services.embedding_service import get_embedding_service
+from app.services.evaluation_service import evaluate_ranking, restrict_qrels_to_pool
+from app.services.entity_index_score import entity_index_score
 from app.services.hybrid_service import hybrid_search_service
-from app.services.ner_query_service import extract_query_terms
-from app.services.tfidf_service import TfidfService, tfidf_service
+from app.services.ner_query_service import extract_query_entities
+from app.services.bm25_service import get_bm25_service
+from app.services.corpus_service import corpus_service
 
-METHODS = ("ner", "tfidf", "hybrid", "embeddings")
+METHODS = ("ner", "bm25", "hybrid", "embeddings")
 DEFAULT_KS = (1, 3, 5, 10)
 
 
@@ -65,93 +67,20 @@ def _ndcg_at_k(retrieved: list[str], qrels: dict[str, int], k: int) -> float:
     return dcg / idcg if idcg else 0.0
 
 
-async def _extract_query_entities(query: str) -> tuple[list[str], str | None]:
-    return await extract_query_terms(query)
+async def _extract_query_entities(query: str) -> tuple[list[dict[str, str | None]], str | None]:
+    return await extract_query_entities(query)
 
 
-def _ner_search(db, query: str, top_k: int) -> tuple[list[dict[str, Any]], str | None]:
-    terms, error = asyncio.run(_extract_query_entities(query))
-    normalizer = EntityNormalizer()
-    candidates = db.execute(select(Entity)).scalars().all()
-    requested: set[int] = set()
-    scores: dict[int, float] = {}
-    evidence: dict[int, dict[str, Any]] = {}
-
-    for term in terms:
-        if not normalizer._is_valid(term):
-            continue
-        normalized = normalizer.normalize(term)
-        for candidate in candidates:
-            if not normalizer._is_valid(candidate.value):
-                continue
-            if candidate.normalized_value == normalized:
-                score = 100.0
-                method = "exact"
-            else:
-                details = normalizer.similarity_details(term, candidate.value)
-                score = float(details["score"])
-                method = details["method"]
-                current_tokens = normalizer._tokens(term)
-                candidate_tokens = normalizer._tokens(candidate.value)
-                if (
-                    len(current_tokens) == 1
-                    and len(candidate_tokens) == 1
-                    and score < 95
-                ):
-                    continue
-                if method in {"token_truncation", "truncation"} and (
-                    len(current_tokens) < 2 or len(candidate_tokens) < 2
-                ):
-                    continue
-                if score < 90:
-                    continue
-            requested.add(candidate.id)
-            scores[candidate.id] = max(scores.get(candidate.id, 0.0), score)
-            evidence[candidate.id] = {
-                "id": candidate.id,
-                "type": candidate.type,
-                "value": candidate.value,
-                "match_score": round(score, 2),
-                "method": method,
-            }
-
-    if not requested:
-        return [], error
-
-    mention_rows = db.execute(
-        select(EntityMention.document_id, EntityMention.entity_id).where(
-            EntityMention.entity_id.in_(requested)
-        )
-    ).all()
-    document_entities: dict[int, set[int]] = defaultdict(set)
-    for document_id, entity_id in mention_rows:
-        document_entities[document_id].add(entity_id)
-
-    documents = db.execute(
-        select(Document).where(Document.id.in_(document_entities))
-    ).scalars().all()
-    requested_count = max(len(requested), 1)
-    results = []
-    for document in documents:
-        matched = document_entities.get(document.id, set())
-        coverage = len(matched) / requested_count
-        quality = sum(scores.get(entity_id, 0.0) for entity_id in matched)
-        ner_score = round((0.7 * quality / (100.0 * requested_count)) + (0.3 * coverage), 4)
-        results.append(
-            {
-                "id": document.external_id,
-                "title": document.title,
-                "score": ner_score,
-                "matched_entities": [
-                    evidence[entity_id] for entity_id in sorted(matched) if entity_id in evidence
-                ],
-                "snippet": TfidfService.build_snippet(document.content, query),
-            }
-        )
-    results.sort(key=lambda item: (-item["score"], str(item["id"])))
-    for rank, result in enumerate(results[:top_k], start=1):
-        result["rank"] = rank
-    return results[:top_k], error
+def _ner_search(db, query: str, top_k: int, corpus_id: str) -> tuple[list[dict[str, Any]], str | None]:
+    query_entities, error = asyncio.run(_extract_query_entities(query))
+    result = entity_index_score.search_db(
+        db,
+        query_entities,
+        query_text=query,
+        min_similarity=0.90,
+        corpus_id=corpus_id,
+    )
+    return result["documents"][:top_k], error
 
 
 def _result_ids(results: list[dict[str, Any]], method: str) -> list[str]:
@@ -207,37 +136,50 @@ def run_benchmark(source_dir: Path, output_dir: Path, *, top_k: int = 10) -> dic
     }
     method_counts = {method: 0 for method in METHODS}
     ner_query_errors = 0
+    evaluable_query_count = 0
 
     try:
-        ner_mentions = db.scalar(select(EntityMention.id).limit(1)) is not None
+        corpus_id = str(import_metadata.get("corpus_id") or corpus_service.active_id(db))
+        bm25_service = get_bm25_service(corpus_id)
+        embedding_service = get_embedding_service(corpus_id)
+        bm25_stats = bm25_service.status()
+        import_metadata.pop("tfidf", None)
+        import_metadata["bm25"] = bm25_stats
+        import_metadata["lexical_method"] = "BM25 Okapi (k1=1.5, b=0.75; unigramas + bigramas)"
+        ner_mentions = db.scalar(select(EntityMention.id).join(Document).where(Document.corpus_id == corpus_id).limit(1)) is not None
+        corpus_size = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == corpus_id)) or 0)
         for query_id, query in queries.items():
             graded_qrels = qrels.get(query_id, {})
-            relevant = [doc_id for doc_id, score in graded_qrels.items() if score >= 1]
+            pool_qrels = restrict_qrels_to_pool(graded_qrels, candidate_ids)
+            relevant = [doc_id for doc_id, score in pool_qrels.items() if score >= 1]
+            evaluable = bool(relevant)
+            if evaluable:
+                evaluable_query_count += 1
 
-            pool_size = max(len(candidate_ids), top_k)
-            tfidf_results = _filter_to_pool(
-                tfidf_service.search_db(db, query, top_k=pool_size, min_score=0.0),
+            pool_size = max(corpus_size, len(candidate_ids), top_k)
+            bm25_results = _filter_to_pool(
+                bm25_service.search_db(db, query, top_k=pool_size, min_score=0.0, corpus_id=corpus_id),
                 candidate_ids,
-                "tfidf",
-            )[:top_k]
+                "bm25",
+            )
             embedding_results = _filter_to_pool(
-                embedding_service.search_db(db, query, top_k=pool_size, min_score=-1.0),
+                embedding_service.search_db(db, query, top_k=pool_size, min_score=-1.0, corpus_id=corpus_id),
                 candidate_ids,
                 "embeddings",
-            )[:top_k]
-            ner_results, ner_error = _ner_search(db, query, top_k)
+            )
+            ner_results, ner_error = _ner_search(db, query, pool_size, corpus_id)
             if ner_error:
                 ner_query_errors += 1
             hybrid_results = hybrid_search_service.fuse(
-                tfidf_results,
+                bm25_results,
                 ner_results,
                 top_k=top_k,
-                tfidf_weight=0.5,
+                bm25_weight=0.5,
                 ner_weight=0.5,
             )
             result_sets = {
                 "ner": ner_results,
-                "tfidf": tfidf_results,
+                "bm25": bm25_results,
                 "hybrid": hybrid_results,
                 "embeddings": embedding_results,
             }
@@ -246,14 +188,21 @@ def run_benchmark(source_dir: Path, output_dir: Path, *, top_k: int = 10) -> dic
                 "query_id": query_id,
                 "query": query,
                 "relevant_documents": len(relevant),
+                "relevant_documents_all_qrels": sum(score >= 1 for score in graded_qrels.values()),
+                "evaluable_in_common_pool": evaluable,
             }
             for method, results in result_sets.items():
                 ids = _result_ids(results, method)
                 row[f"{method}_results"] = ids
                 row[f"{method}_top_score"] = results[0].get("score", 0.0) if results else 0.0
+                if not evaluable:
+                    for k in DEFAULT_KS:
+                        for metric in ("precision_at_k", "recall_at_k", "f1_at_k", "ndcg_at_k"):
+                            row[f"{method}_{metric}_{k}"] = None
+                    continue
                 for k in DEFAULT_KS:
                     metrics = evaluate_ranking(ids, relevant, k)
-                    graded_ndcg = _ndcg_at_k(ids, graded_qrels, k)
+                    graded_ndcg = _ndcg_at_k(ids, pool_qrels, k)
                     row[f"{method}_precision_at_{k}"] = metrics["precision_at_k"]
                     row[f"{method}_recall_at_{k}"] = metrics["recall_at_k"]
                     row[f"{method}_f1_at_{k}"] = metrics["f1_at_k"]
@@ -278,11 +227,12 @@ def run_benchmark(source_dir: Path, output_dir: Path, *, top_k: int = 10) -> dic
             "dataset_revision": "normalized-local",
             "run_date": str(date.today()),
             "queries": len(queries),
+            "evaluation_queries_with_relevant_documents_in_pool": evaluable_query_count,
             "qrels": sum(len(items) for items in qrels.values()),
             "candidate_pool_size": len(candidate_ids),
             "candidate_pool_definition": (
                 "Documents with at least one persisted NER mention; the same pool was used "
-                "for NER, TF-IDF, Hybrid and embeddings."
+                "for NER, BM25, Hybrid and embeddings."
             ),
             "relevance_definition": (
                 "SCORE >= 1 is relevant; SCORE 0 is non-relevant; "
@@ -297,6 +247,15 @@ def run_benchmark(source_dir: Path, output_dir: Path, *, top_k: int = 10) -> dic
             "ner_index_has_mentions": bool(ner_mentions),
             "ner_query_errors": ner_query_errors,
             "ner_comparable": bool(ner_mentions and ner_query_errors == 0),
+            "ner_scoring": {
+                "name": "EntityIndexScore",
+                "formula": "sum(similarity_score * tf * idf) / query_entity_count",
+                "idf_formula": "log(total_documents / document_frequency)",
+                "min_similarity": 0.90,
+                "label_policy": "Strict same-label matching when the query NER supplies a label.",
+                "uses_ner_confidence": False,
+                "hybrid_score_scale": "EntityScore / (1 + EntityScore), a monotonic saturation that never assigns 1.0 to a finite score.",
+            },
             "hybrid_interpretation": (
                 "Hybrid uses alpha=0.5 and beta=0.5 and keeps the scores and "
                 "evidence of both indexes."
@@ -308,6 +267,13 @@ def run_benchmark(source_dir: Path, output_dir: Path, *, top_k: int = 10) -> dic
         (output_dir / "benchmark_results.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+        (output_dir / "import_metadata.json").write_text(
+            json.dumps(import_metadata, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        for filename in ("queries.csv", "qrels.csv", "selection_manifest.json"):
+            source_file = source_dir / filename
+            if source_file.exists():
+                shutil.copy2(source_file, output_dir / filename)
 
         with (output_dir / "per_query.csv").open(
             "w", encoding="utf-8", newline=""

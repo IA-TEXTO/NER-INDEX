@@ -3,6 +3,7 @@ import unittest
 from app.services.evaluation_service import (
     evaluate_ranking,
     precision_at_k,
+    restrict_qrels_to_pool,
     validate_evaluation_dataset,
 )
 
@@ -43,6 +44,13 @@ class EvaluationServiceTests(unittest.TestCase):
         }
         with self.assertRaises(ValueError):
             validate_evaluation_dataset(dataset)
+
+    def test_restrict_qrels_to_common_pool_excludes_unavailable_relevant_documents(self):
+        qrels = {"pool-hit": 2, "outside-pool": 3, "pool-negative": 0}
+        self.assertEqual(
+            restrict_qrels_to_pool(qrels, {"pool-hit", "pool-negative"}),
+            {"pool-hit": 2, "pool-negative": 0},
+        )
 
 
 if __name__ == "__main__":

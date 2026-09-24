@@ -24,9 +24,10 @@ from sqlalchemy import delete, func, select
 from app.core.config import settings
 from app.db.database import SessionLocal
 from app.db.models import Document, Entity, EntityMention
-from app.services.embedding_service import embedding_service
+from app.services.embedding_service import get_embedding_service
 from app.services.entity_normalizer import EntityNormalizer
-from app.services.tfidf_service import tfidf_service
+from app.services.bm25_service import get_bm25_service
+from app.services.corpus_service import corpus_service
 
 DATASET_ID = "LeandroRibeiro/JurisTCU"
 DATASET_REVISION = "main"
@@ -144,7 +145,7 @@ def _persist_entities(
 ) -> dict[str, int]:
     normalizer = EntityNormalizer()
     documents_by_id = {document.id: document for document in documents}
-    entities_by_key: dict[tuple[str, str], Entity] = {}
+    entities_by_key: dict[tuple[str, str, str], Entity] = {}
     mentions = 0
     processed = 0
     failed = 0
@@ -162,18 +163,20 @@ def _persist_entities(
                 normalized = normalizer.normalize(value)
                 if not normalized:
                     continue
-                key = (str(entity_type), normalized)
+                key = (document.corpus_id, str(entity_type), normalized)
                 entity = entities_by_key.get(key)
                 if entity is None:
                     entity = db.execute(
                         select(Entity).where(
-                            Entity.type == key[0],
-                            Entity.normalized_value == key[1],
+                            Entity.corpus_id == key[0],
+                            Entity.type == key[1],
+                            Entity.normalized_value == key[2],
                         )
                     ).scalar_one_or_none()
                     if entity is None:
                         entity = Entity(
-                            type=key[0],
+                            corpus_id=key[0],
+                            type=key[1],
                             value=value,
                             normalized_value=normalized,
                         )
@@ -263,6 +266,7 @@ def import_juristcu(
     replace_corpus: bool = True,
     ner_concurrency: int = 16,
     ner_retries: int = 2,
+    corpus_id: str = "juristcu",
 ) -> dict[str, Any]:
     ensure_files(source_dir, force=force_download)
     db = SessionLocal()
@@ -270,14 +274,17 @@ def import_juristcu(
     skipped = 0
 
     try:
+        collection_id = corpus_service.normalize_id(corpus_id)
+        corpus_service.get_or_create(db, collection_id, title=DATASET_ID, description="Corpus JurisTCU para experimentos.")
         query_count, qrel_count, qrel_document_count, qrel_document_ids = (
             _read_queries_and_qrels(source_dir)
         )
 
         if replace_corpus:
-            db.execute(delete(EntityMention))
-            db.execute(delete(Document))
-            db.execute(delete(Entity))
+            document_ids = select(Document.id).where(Document.corpus_id == collection_id)
+            db.execute(delete(EntityMention).where(EntityMention.document_id.in_(document_ids)))
+            db.execute(delete(Document).where(Document.corpus_id == collection_id))
+            db.execute(delete(Entity).where(Entity.corpus_id == collection_id))
             db.commit()
 
             with (source_dir / "doc.csv").open(
@@ -297,6 +304,7 @@ def import_juristcu(
                         title += f" ({year})"
                     db.add(
                         Document(
+                            corpus_id=collection_id,
                             external_id=external_id,
                             title=title,
                             content=content,
@@ -311,7 +319,7 @@ def import_juristcu(
             db.commit()
         else:
             imported = int(
-                db.scalar(select(Document.id).order_by(Document.id.desc()).limit(1)) or 0
+                db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == collection_id)) or 0
             )
 
         ner_stats = {
@@ -323,10 +331,11 @@ def import_juristcu(
         ner_document_ids: list[str] = []
         if extract_ner:
             # Rebuilding the entity index from scratch makes reruns deterministic.
-            db.execute(delete(EntityMention))
-            db.execute(delete(Entity))
+            document_ids = select(Document.id).where(Document.corpus_id == collection_id)
+            db.execute(delete(EntityMention).where(EntityMention.document_id.in_(document_ids)))
+            db.execute(delete(Entity).where(Entity.corpus_id == collection_id))
             db.commit()
-            documents = db.execute(select(Document).order_by(Document.id)).scalars().all()
+            documents = db.execute(select(Document).where(Document.corpus_id == collection_id).order_by(Document.id)).scalars().all()
             if ner_qrel_only:
                 documents = [
                     document
@@ -343,13 +352,14 @@ def import_juristcu(
                 )
             )
 
-        tfidf_stats = tfidf_service.rebuild(db)
-        embedding_stats = embedding_service.rebuild(db) if rebuild_embeddings else None
+        bm25_stats = get_bm25_service(collection_id).rebuild_for_corpus(db, collection_id)
+        embedding_stats = get_embedding_service(collection_id).rebuild_for_corpus(db, collection_id) if rebuild_embeddings else None
         metadata = {
             "dataset": DATASET_ID,
             "revision": DATASET_REVISION,
             "source": BASE_URL,
-            "documents": int(db.scalar(select(func.count()).select_from(Document)) or 0),
+            "corpus_id": collection_id,
+            "documents": int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == collection_id)) or 0),
             "imported_documents": imported,
             "skipped_documents": skipped,
             "queries": query_count,
@@ -362,7 +372,7 @@ def import_juristcu(
             "ner_qrel_only": ner_qrel_only,
             "ner_document_ids": ner_document_ids,
             **ner_stats,
-            "tfidf": tfidf_stats,
+            "bm25": bm25_stats,
             "embeddings": embedding_stats,
         }
         (source_dir / "import_metadata.json").write_text(
@@ -404,4 +414,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

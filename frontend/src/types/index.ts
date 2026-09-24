@@ -1,4 +1,4 @@
-export type RetrievalMethod = "ner" | "tfidf" | "hybrid" | "embeddings" | "separate";
+export type RetrievalMethod = "ner" | "bm25" | "hybrid" | "embeddings" | "separate";
 
 export interface Entity {
   id?: number;
@@ -22,7 +22,7 @@ export interface DocumentRecord {
   title: string;
   status?: "indexed" | "processing" | "error";
   nerIndexed?: boolean;
-  tfidfIndexed?: boolean;
+  bm25Indexed?: boolean;
   embeddingsIndexed?: boolean;
   createdAt?: string;
 }
@@ -34,7 +34,7 @@ export interface DocumentListResponse {
   offset: number;
   indexStatus?: {
     ner: boolean;
-    tfidf: boolean;
+    bm25: boolean;
     embeddings: boolean;
   };
 }
@@ -44,16 +44,31 @@ export interface SearchResult {
   documentTitle?: string;
   score: number;
   nerScore?: number;
-  tfidfScore?: number;
+  /** Raw, auditable EntityIndexScore before query-result normalization. */
+  entityScore?: number;
+  entityScoreExplanation?: {
+    sum_entity_weight: number;
+    query_entity_count: number;
+    matched_entity_count: number;
+    matches: Array<{
+      matched: boolean;
+      similarity_score: number;
+      tf: number;
+      idf: number;
+      entity_weight: number;
+    }>;
+  };
+  bm25Score?: number;
+  bm25RawScore?: number;
   nerRank?: number | null;
-  tfidfRank?: number | null;
+  bm25Rank?: number | null;
   rank?: number;
-  source?: "ner" | "tfidf" | "embeddings" | "both";
+  source?: "ner" | "bm25" | "embeddings" | "both";
   snippet?: string;
   matchedEntities?: Entity[];
   explanation?: {
     ner?: string;
-    tfidf?: string;
+    bm25?: string;
   };
 }
 
@@ -64,7 +79,7 @@ export interface SearchResponse {
   mode?: RetrievalMethod;
   weights?: {
     ner: number;
-    tfidf: number;
+    bm25: number;
   };
   nerAnalysis?: {
     entitiesIdentified: string[];
@@ -81,7 +96,7 @@ export interface SeparateSearchResponse {
     entitiesIdentified?: string[];
     entityMatches?: unknown[];
   };
-  tfidf: {
+  bm25: {
     results: SearchResult[];
     totalDocuments?: number;
   };
@@ -89,7 +104,7 @@ export interface SeparateSearchResponse {
 
 export interface HybridConfig {
   nerWeight: number;
-  tfidfWeight: number;
+  bm25Weight: number;
   topK: number;
   minScore: number;
   nerThreshold: number;
@@ -101,10 +116,10 @@ export interface Experiment {
   method: RetrievalMethod;
   query?: string;
   queries?: string[];
-  methods?: Array<"ner" | "tfidf" | "hybrid" | "embeddings">;
+  methods?: Array<"ner" | "bm25" | "hybrid" | "embeddings">;
   topK: number;
   nerWeight?: number;
-  tfidfWeight?: number;
+  bm25Weight?: number;
   minScore?: number;
   nerThreshold?: number;
   createdAt?: string;
@@ -114,15 +129,15 @@ export interface ExperimentResult {
   query: string;
   method: RetrievalMethod;
   nerWeight?: number;
-  tfidfWeight?: number;
+  bm25Weight?: number;
   documentId: string;
   documentTitle?: string;
   rank?: number;
   score: number;
   nerScore?: number;
-  tfidfScore?: number;
+  bm25Score?: number;
   snippet?: string;
-  source?: "ner" | "tfidf" | "embeddings" | "both";
+  source?: "ner" | "bm25" | "embeddings" | "both";
   precision?: number;
   recall?: number;
   f1?: number;
@@ -151,7 +166,7 @@ export interface UploadResponse {
   filename?: string;
   total_mentions?: number;
   entities?: Record<string, unknown>;
-  tfidf?: {
+  bm25?: {
     status: string;
     index?: {
       documents: number;

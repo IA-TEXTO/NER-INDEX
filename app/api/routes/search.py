@@ -1,26 +1,20 @@
-# betindex/app/api/routes/search.py
+"""NER/entity retrieval backed by the explainable EntityIndexScore."""
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.db.models import (
-    Document,
-    Entity,
-    EntityMention,
-)
-from app.services.entity_normalizer import EntityNormalizer
+from app.services.entity_index_score import entity_index_score
 from app.services.ner_client import NERClient
-from app.services.ner_query_service import extract_query_terms
-from app.services.tfidf_service import TfidfService
+from app.services.ner_query_service import extract_query_entities
+from app.services.corpus_service import corpus_service
+
 
 router = APIRouter(
     prefix="/search",
     tags=["Search"],
 )
 
-normalizer = EntityNormalizer()
 ner_client = NERClient()
 
 
@@ -30,175 +24,59 @@ async def search_free_text(
         ...,
         description="Texto livre contendo as entidades a serem buscadas",
     ),
-    threshold: float = Query(90.0, description="Score mínimo para fuzzy match (0-100)"),
+    threshold: float = Query(90.0, description="Similaridade mínima de entidade (0-100)"),
+    corpus_id: str | None = Query(None, description="Corpus persistido; padrão: corpus ativo"),
     db: Session = Depends(get_db),
 ):
-    # 1. Passa o texto pelo NER; usa o mesmo fallback explícito do benchmark
-    # quando o modelo remoto não reconhece um nome dentro de uma pergunta.
-    search_terms, _ = await extract_query_terms(query, ner_client)
+    """Rank documents by entity correspondence, TF and IDF.
 
-    candidates = db.execute(select(Entity)).scalars().all()
+    ``threshold`` only accepts a fuzzy entity correspondence. It does not
+    alter the EntityScore formula, and NER confidence is never part of either
+    candidate selection or scoring.
+    """
+
+    query_entities, query_ner_error = await extract_query_entities(query, ner_client)
+    selected_corpus_id = corpus_id or corpus_service.active_id(db)
+    index_result = entity_index_score.search_db(
+        db,
+        query_entities,
+        query_text=query,
+        min_similarity=threshold / 100.0,
+        corpus_id=selected_corpus_id,
+    )
 
     resultados_entidades = []
-    entity_ids_to_fetch_docs = set()
-    entity_match_scores = {}
-    matched_entity_details = {}
-
-    # 2. Avalia cada termo identificado pelo NER.
-    for term in search_terms:
-        normalized_term = normalizer.normalize(term)
-
-        if not normalizer._is_valid(term):
-            continue
-
-        matches_oficiais = []
-        pesquisas_proximas = []
-
-        for candidate in candidates:
-            if not normalizer._is_valid(candidate.value):
-                continue
-
-            if candidate.normalized_value == normalized_term:
-                matches_oficiais.append(
-                    {
-                        "id": candidate.id,
-                        "tipo": candidate.type,
-                        "entidade_banco": candidate.value,
-                        "score": 100.0,
-                        "metodo": "exact",
-                    }
-                )
-                continue
-
-            details = normalizer.similarity_details(term, candidate.value)
-            score = details["score"]
-            current_tokens = normalizer._tokens(term)
-            candidate_tokens = normalizer._tokens(candidate.value)
-
-            is_valid_match = True
-            motivo_rejeicao = None
-
-            if len(current_tokens) == 1 and len(candidate_tokens) == 1 and score < 95:
-                is_valid_match = False
-                motivo_rejeicao = "palavras_curtas_baixa_pontuacao"
-            elif details["method"] in {"token_truncation", "truncation"} and (
-                len(current_tokens) < 2 or len(candidate_tokens) < 2
-            ):
-                is_valid_match = False
-                motivo_rejeicao = "truncamento_invalido"
-            elif score < threshold:
-                is_valid_match = False
-                motivo_rejeicao = "score_abaixo_do_threshold"
-
-            if is_valid_match:
-                matches_oficiais.append(
-                    {
-                        "id": candidate.id,
-                        "tipo": candidate.type,
-                        "entidade_banco": candidate.value,
-                        "score": score,
-                        "metodo": details["method"],
-                    }
-                )
-            elif score >= 60.0:
-                pesquisas_proximas.append(
-                    {
-                        "id": candidate.id,
-                        "tipo": candidate.type,
-                        "entidade_banco": candidate.value,
-                        "score": score,
-                        "metodo": details["method"],
-                        "motivo_rejeicao": motivo_rejeicao,
-                    }
-                )
-
-        matches_oficiais.sort(key=lambda item: item["score"], reverse=True)
-        pesquisas_proximas.sort(key=lambda item: item["score"], reverse=True)
-        entidade_principal = matches_oficiais[0] if matches_oficiais else None
-
+    for lookup in index_result["lookup_explanations"]:
+        matches = lookup["matches"]
+        principal = matches[0] if matches else None
         resultados_entidades.append(
             {
-                "termo_identificado_na_frase": term,
-                "entidade_equivalente_no_banco": entidade_principal,
-                "pesquisas_proximas": pesquisas_proximas[:10],
+                "termo_identificado_na_frase": lookup["query_entity"]["text"],
+                "label_consulta": lookup["query_entity"]["label"],
+                "entidade_equivalente_no_banco": principal,
+                "pesquisas_proximas": matches[1:10],
             }
         )
 
-        for match in matches_oficiais:
-            entity_id = match["id"]
-            entity_ids_to_fetch_docs.add(entity_id)
-            entity_match_scores[entity_id] = max(
-                match["score"],
-                entity_match_scores.get(entity_id, 0.0),
-            )
-            matched_entity_details[entity_id] = {
-                "id": entity_id,
-                "type": match["tipo"],
-                "value": match["entidade_banco"],
-                "match_score": round(match["score"], 2),
-                "method": match["metodo"],
-            }
-
-    if not entity_ids_to_fetch_docs:
-        return {
-            "texto_original": query,
-            "entidades_identificadas_ner": search_terms,
-            "resultados_entidades": resultados_entidades,
-            "total_documentos": 0,
-            "documentos": [],
-        }
-
-    # 3. Busca documentos e calcula um score NER explicável.
-    mention_rows = db.execute(
-        select(EntityMention.document_id, EntityMention.entity_id).where(
-            EntityMention.entity_id.in_(entity_ids_to_fetch_docs)
-        )
-    ).all()
-
-    document_entities = {}
-    for document_id, entity_id in mention_rows:
-        document_entities.setdefault(document_id, set()).add(entity_id)
-
-    docs = db.execute(
-        select(Document).where(Document.id.in_(document_entities))
-    ).scalars().all()
-
-    requested_entities = max(len(entity_ids_to_fetch_docs), 1)
-    scored_documents = []
-    for document in docs:
-        matched_ids = document_entities.get(document.id, set())
-        coverage = len(matched_ids) / requested_entities
-        match_quality = sum(
-            entity_match_scores.get(entity_id, 0.0)
-            for entity_id in matched_ids
-        ) / (100.0 * requested_entities)
-        ner_score = round((0.7 * match_quality) + (0.3 * coverage), 4)
-        evidence = [
-            matched_entity_details[entity_id]
-            for entity_id in sorted(matched_ids)
-            if entity_id in matched_entity_details
-        ]
-        scored_documents.append(
-            {
-                "id": document.external_id,
-                "title": document.title,
-                "snippet": TfidfService.build_snippet(document.content, query),
-                "score": ner_score,
-                "matched_entities": evidence,
-                "source": "ner",
-            }
-        )
-
-    scored_documents.sort(
-        key=lambda item: (-item["score"], str(item["id"]))
-    )
-    for rank, document in enumerate(scored_documents, start=1):
-        document["rank"] = rank
-
+    documents = index_result["documents"]
     return {
         "texto_original": query,
-        "entidades_identificadas_ner": search_terms,
+        "corpus_id": selected_corpus_id,
+        "entidades_identificadas_ner": [entity["text"] for entity in query_entities],
+        "entidades_consulta": index_result["query_entities"],
         "resultados_entidades": resultados_entidades,
-        "total_documentos": len(scored_documents),
-        "documentos": scored_documents,
+        "total_documentos": len(documents),
+        "documentos": documents,
+        "entity_score_configuration": {
+            "formula": "EntityScore = sum(similarity_score * tf * idf) / query_entity_count",
+            "idf_formula": "idf = log(total_documents / document_frequency)",
+            "min_similarity": index_result["min_similarity"],
+            "corpus_size": index_result["corpus_size"],
+            "score_normalization": index_result.get(
+                "score_normalization",
+                "entity_score / (1 + entity_score)",
+            ),
+            "uses_ner_confidence": False,
+        },
+        "query_ner_error": query_ner_error,
     }

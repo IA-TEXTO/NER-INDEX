@@ -28,7 +28,7 @@ export function DocumentsPage() {
 
   return (
     <div>
-      <PageIntro eyebrow="Corpus management" title="Documentos" description="Consulte o corpus persistido e envie documentos para o pipeline real de OCR, NER, TF-IDF e embeddings do BertIndex." action={<Button onClick={() => inputRef.current?.click()}><FileUp size={16} />Adicionar documentos</Button>} />
+      <PageIntro eyebrow="Corpus management" title="Documentos" description="Consulte o corpus persistido e envie documentos para o pipeline real de OCR, NER, BM25 e embeddings do BertIndex." action={<Button onClick={() => inputRef.current?.click()}><FileUp size={16} />Adicionar documentos</Button>} />
 
       <Card className="mb-6">
         <CardContent className="p-6">
@@ -63,7 +63,7 @@ export function DocumentsPage() {
           ) : documents.isError ? (
             <div className="p-5 text-sm text-amber-300">Não foi possível carregar o corpus. Verifique se a API está disponível.</div>
           ) : documents.data?.documents.length ? (
-            <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b border-border text-xs text-muted-foreground"><tr><th className="px-5 py-3 font-medium">Documento</th><th className="px-5 py-3 font-medium">Status</th><th className="px-5 py-3 font-medium">NER</th><th className="px-5 py-3 font-medium">TF-IDF</th><th className="px-5 py-3 font-medium">Embeddings</th><th className="px-5 py-3 font-medium">Data</th></tr></thead><tbody>{documents.data.documents.map((document) => <tr key={document.id} className="border-b border-border/70 last:border-0"><td className="px-5 py-3 font-medium">{document.title}</td><td className="px-5 py-3"><Badge variant="success"><CheckCircle2 size={12} />Indexado</Badge></td><td className="px-5 py-3 text-emerald-300">{document.nerIndexed ? "✓" : "—"}</td><td className="px-5 py-3 text-emerald-300">{document.tfidfIndexed ? "✓" : "—"}</td><td className="px-5 py-3 text-emerald-300">{document.embeddingsIndexed ? "✓" : "—"}</td><td className="px-5 py-3 text-muted-foreground">{document.createdAt ? new Date(document.createdAt).toLocaleDateString("pt-BR") : "—"}</td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b border-border text-xs text-muted-foreground"><tr><th className="px-5 py-3 font-medium">Documento</th><th className="px-5 py-3 font-medium">Status</th><th className="px-5 py-3 font-medium">NER</th><th className="px-5 py-3 font-medium">BM25</th><th className="px-5 py-3 font-medium">Embeddings</th><th className="px-5 py-3 font-medium">Data</th></tr></thead><tbody>{documents.data.documents.map((document) => <tr key={document.id} className="border-b border-border/70 last:border-0"><td className="px-5 py-3 font-medium">{document.title}</td><td className="px-5 py-3"><Badge variant="success"><CheckCircle2 size={12} />Indexado</Badge></td><td className="px-5 py-3 text-emerald-300">{document.nerIndexed ? "✓" : "—"}</td><td className="px-5 py-3 text-emerald-300">{document.bm25Indexed ? "✓" : "—"}</td><td className="px-5 py-3 text-emerald-300">{document.embeddingsIndexed ? "✓" : "—"}</td><td className="px-5 py-3 text-muted-foreground">{document.createdAt ? new Date(document.createdAt).toLocaleDateString("pt-BR") : "—"}</td></tr>)}</tbody></table></div>
           ) : (
             <div className="p-5"><EmptyState title="Nenhum documento encontrado" description="Envie um documento para iniciar o corpus do BertIndex." /></div>
           )}

@@ -4,14 +4,17 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db.database import Base, engine
+from app.db.migrations import migrate_legacy_index_files, upgrade_schema
 from app.api.routes.documents import router as documents_router
 from app.api.routes.search import router as search_router
-from app.api.routes.tfidf import router as tfidf_router
+from app.api.routes.bm25 import router as bm25_router
 from app.api.routes.hybrid import router as hybrid_router
 from app.api.routes.embeddings import router as embeddings_router
 from app.api.routes.experiments import router as experiments_router
 
 Base.metadata.create_all(bind=engine)
+upgrade_schema(engine)
+migrate_legacy_index_files()
 app = FastAPI(title="NER Indexer - PaddleOCR", version="1.0.0")
 
 cors_origins = [
@@ -32,7 +35,7 @@ app.add_middleware(
 
 app.include_router(documents_router, prefix="/api")
 app.include_router(search_router, prefix="/api")
-app.include_router(tfidf_router, prefix="/api")
+app.include_router(bm25_router, prefix="/api")
 app.include_router(hybrid_router, prefix="/api")
 app.include_router(embeddings_router, prefix="/api")
 app.include_router(experiments_router, prefix="/api")
