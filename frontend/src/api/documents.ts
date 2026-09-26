@@ -36,6 +36,7 @@ export interface NERCorpusOption {
   entities: number;
   mentions: number;
   grouping_threshold: number;
+  lexical_method?: "bm25" | "tfidf";
 }
 
 export async function getNERModels() {
@@ -46,15 +47,16 @@ export async function getNERCorpora() {
   return apiRequest<{ active_corpus_id: string; corpora: NERCorpusOption[] }>("/api/documents/ner/corpora");
 }
 
-export async function reindexNER(provider: string, corpusId?: string, allCorpora = false, groupingThreshold = 85) {
+export async function reindexNER(provider: string, corpusId?: string, allCorpora = false, groupingThreshold = 85, lexicalMethod: "bm25" | "tfidf" = "bm25") {
   return apiRequest<{
     status: string;
     provider: string;
     grouping_threshold: number;
+    lexical_method: "bm25" | "tfidf";
     reindexed: Array<Record<string, unknown> & { corpus_id: string }>;
   }>("/api/documents/ner/reindex", {
     method: "POST",
-    body: JSON.stringify({ provider, corpus_id: corpusId || null, all_corpora: allCorpora, grouping_threshold: groupingThreshold }),
+    body: JSON.stringify({ provider, corpus_id: corpusId || null, all_corpora: allCorpora, grouping_threshold: groupingThreshold, lexical_method: lexicalMethod }),
   });
 }
 

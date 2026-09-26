@@ -18,6 +18,8 @@ from app.db.database import get_db
 from app.db.models import Corpus, Document, Entity, EntityMention
 from app.services.bm25_service import get_bm25_service
 from app.services.corpus_service import corpus_service
+from app.services.lexical_index_service import rebuild_lexical
+from app.services.tfidf_service import get_tfidf_service
 from app.services.embedding_service import get_embedding_service
 from app.services.experiment_archive_service import ExperimentArchiveService
 from app.services.ner_client import MODELS
@@ -61,6 +63,7 @@ class InteractiveRunSaveRequest(BaseModel):
 
 class FullParameterSweepRequest(BaseModel):
     corpus_id: str = Field(min_length=1, max_length=100)
+    lexical_method: Literal["bm25", "tfidf"] = "bm25"
 
 
 _full_sweep_jobs: dict[str, dict[str, Any]] = {}
@@ -104,6 +107,7 @@ def _run_full_parameter_sweep_job(
     source_dir: Path,
     output_dir: Path,
     corpus_id: str,
+    lexical_method: str,
 ) -> None:
     """Run outside the request lifecycle; NER reindexing can take minutes."""
 
@@ -126,6 +130,7 @@ def _run_full_parameter_sweep_job(
             source_dir,
             output_dir,
             corpus_id=corpus_id,
+            lexical_method=lexical_method,
             progress_callback=on_progress,
         )
     except Exception as exc:
@@ -264,16 +269,19 @@ def _index_state(db: Session, corpus_id: str, *, documents: int | None = None) -
         .join(Document, EntityMention.document_id == Document.id)
         .where(Document.corpus_id == corpus_id)
     ) or 0)
-    bm25 = get_bm25_service(corpus_id)
+    lexical_method = corpus_service.lexical_method(db, corpus_id)
+    lexical = get_tfidf_service(corpus_id) if lexical_method == "tfidf" else get_bm25_service(corpus_id)
     embeddings = get_embedding_service(corpus_id)
-    bm25_persisted = bool(bm25.status()["persisted"])
+    lexical_persisted = bool(lexical.status().get("persisted"))
     embeddings_persisted = bool(embeddings.status()["persisted"])
     return {
         # A non-empty corpus without mentions has never passed through the
         # entity indexer. A corpus may legitimately contain documents without
         # entities, but a complete corpus will still have at least one mention.
         "ner": mentions > 0,
-        "bm25": bm25_persisted and _persisted_document_count(bm25) == documents,
+        # The public key remains `bm25` for API compatibility, but represents
+        # the corpus-configured lexical index (BM25 or TF-IDF).
+        "bm25": lexical_persisted and _persisted_document_count(lexical) == documents,
         "embeddings": embeddings_persisted and _persisted_document_count(embeddings) == documents,
     }
 
@@ -294,8 +302,8 @@ def _ensure_missing_indexes(db: Session, corpus_id: str) -> tuple[dict[str, bool
             rebuild_ner_index_for_corpus(db, corpus_id, concurrency=16, retries=2)
             rebuilt.append("ner")
         if not state["bm25"]:
-            get_bm25_service(corpus_id).rebuild_for_corpus(db, corpus_id)
-            rebuilt.append("bm25")
+            method, _ = rebuild_lexical(db, corpus_id)
+            rebuilt.append(method)
         if not state["embeddings"]:
             get_embedding_service(corpus_id).rebuild_for_corpus(db, corpus_id)
             rebuilt.append("embeddings")
@@ -351,6 +359,7 @@ def _collection_payload(db: Session, item: dict[str, Any]) -> dict[str, Any]:
         "title": item["title"],
         "description": item.get("description") or "",
         "active": bool(item["active"]),
+        "lexical_method": corpus_service.lexical_method(db, corpus_id),
         "documents": int(item["documents"]),
         "entities": int(item["entities"]),
         "mentions": int(item["mentions"]),
@@ -595,7 +604,7 @@ def start_full_parameter_sweep(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    """Start the 150-configuration mean-P@K NER/BM25 sweep for a corpus."""
+    """Start the 150-configuration mean-P@K NER/lexical sweep for a corpus."""
 
     corpus_id = corpus_service.normalize_id(request.corpus_id)
     model = MODELS.get(EVALUATION_NER_PROVIDER)
@@ -615,12 +624,14 @@ def start_full_parameter_sweep(
     source_dir: Path = protocol["source_dir"]
     if not (source_dir / "queries.csv").exists() or not (source_dir / "qrels.csv").exists():
         raise HTTPException(status_code=503, detail="O protocolo selecionado não possui queries.csv e qrels.csv.")
-    if not _index_state(db, corpus_id, documents=documents)["bm25"]:
-        raise HTTPException(status_code=409, detail="Reconstrua o índice BM25 antes de iniciar o sweep completo.")
     with _full_sweep_jobs_lock:
         active = next((job for job in _full_sweep_jobs.values() if job["status"] in {"queued", "running"}), None)
         if active is not None:
             raise HTTPException(status_code=409, detail="Já existe um sweep completo em execução.")
+        try:
+            _, lexical_stats = rebuild_lexical(db, corpus_id, request.lexical_method)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"Não foi possível preparar o índice lexical selecionado: {exc}") from exc
         # The regular Search page reads the active corpus. Activating the exact
         # corpus only after the job is accepted makes its subsequent search use
         # the same documents without changing state for a rejected request.
@@ -634,6 +645,8 @@ def start_full_parameter_sweep(
             "corpus_id": corpus_id,
             "benchmark_id": corpus_id,
             "benchmark": protocol["dataset"],
+            "lexical_method": request.lexical_method,
+            "lexical_index": lexical_stats,
             "ner_provider": EVALUATION_NER_PROVIDER,
             "ner_model": model.name,
             "top_k": 10,
@@ -649,6 +662,7 @@ def start_full_parameter_sweep(
         source_dir,
         output_dir,
         corpus_id,
+        request.lexical_method,
     )
     return _full_sweep_jobs[job_id]
 
@@ -698,7 +712,7 @@ def activate_corpus(corpus_id: str, db: Session = Depends(get_db)):
 
 @router.post("/corpora/{corpus_id}/reindex")
 def reindex_corpus(corpus_id: str, db: Session = Depends(get_db)):
-    """Explicitly rebuild NER, BM25 and embeddings for one saved corpus."""
+    """Explicitly rebuild NER, the configured lexical index and embeddings."""
 
     normalized_id = corpus_service.normalize_id(corpus_id)
     if db.get(Corpus, normalized_id) is None:
@@ -707,11 +721,11 @@ def reindex_corpus(corpus_id: str, db: Session = Depends(get_db)):
         from scripts.rebuild_ner_index import rebuild_ner_index_for_corpus
 
         ner = rebuild_ner_index_for_corpus(db, normalized_id, concurrency=16, retries=2)
-        bm25 = get_bm25_service(normalized_id).rebuild_for_corpus(db, normalized_id)
+        lexical_method, lexical = rebuild_lexical(db, normalized_id)
         embeddings = get_embedding_service(normalized_id).rebuild_for_corpus(db, normalized_id)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Não foi possível reindexar o corpus: {exc}") from exc
-    return {"status": "ok", "corpus_id": normalized_id, "reindexed": {"ner": ner, "bm25": bm25, "embeddings": embeddings}}
+    return {"status": "ok", "corpus_id": normalized_id, "lexical_method": lexical_method, "reindexed": {"ner": ner, "lexical": lexical, "embeddings": embeddings}}
 
 
 @router.post("/corpora/{corpus_id}/import")

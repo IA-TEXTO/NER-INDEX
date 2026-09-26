@@ -28,6 +28,7 @@ interface RawNerResponse {
 
 interface RawBM25Response {
   query: string;
+  method?: "bm25" | "tfidf";
   results: Array<{
     document_id: string;
     title?: string;
@@ -54,6 +55,7 @@ interface RawCombinedResponse {
   query: string;
   mode: "hybrid";
   weights: { ner: number; bm25: number };
+  lexical_method?: "bm25" | "tfidf";
   results: Array<{
     document_id: string;
     title?: string;
@@ -112,11 +114,12 @@ function mapBM25Result(result: RawBM25Response["results"][number]): SearchResult
   };
 }
 
-export async function searchNER(query: string, topK = 10, threshold = 85) {
+export async function searchNER(query: string, topK = 10, threshold = 85, corpusId?: string) {
   const params = new URLSearchParams({
     query,
     threshold: String(threshold),
   });
+  if (corpusId) params.set("corpus_id", corpusId);
   const response = await apiRequest<RawNerResponse>("/api/search/text?" + params);
   return {
     query,
@@ -130,7 +133,7 @@ export async function searchNER(query: string, topK = 10, threshold = 85) {
   } satisfies SearchResponse;
 }
 
-export async function searchBM25(query: string, topK = 10, minScore = 0.05, candidateDocumentIds?: string[]) {
+export async function searchBM25(query: string, topK = 10, minScore = 0.05, candidateDocumentIds?: string[], corpusId?: string) {
   const response = await apiRequest<RawBM25Response>("/api/search/bm25", {
     method: "POST",
     body: JSON.stringify({
@@ -138,11 +141,13 @@ export async function searchBM25(query: string, topK = 10, minScore = 0.05, cand
       top_k: topK,
       min_score: minScore,
       candidate_document_ids: candidateDocumentIds,
+      corpus_id: corpusId,
     }),
   });
   return {
     query: response.query,
     mode: "bm25" as const,
+    lexicalMethod: response.method || "bm25",
     results: response.results.map(mapBM25Result),
     totalDocuments: response.results.length,
   } satisfies SearchResponse;
@@ -159,7 +164,7 @@ function mapEmbeddingResult(result: RawEmbeddingResponse["results"][number]): Se
   };
 }
 
-export async function searchEmbeddings(query: string, topK = 10, minScore = 0.25, candidateDocumentIds?: string[]) {
+export async function searchEmbeddings(query: string, topK = 10, minScore = 0.25, candidateDocumentIds?: string[], corpusId?: string) {
   const response = await apiRequest<RawEmbeddingResponse>("/api/search/embeddings", {
     method: "POST",
     body: JSON.stringify({
@@ -167,6 +172,7 @@ export async function searchEmbeddings(query: string, topK = 10, minScore = 0.25
       top_k: topK,
       min_score: minScore,
       candidate_document_ids: candidateDocumentIds,
+      corpus_id: corpusId,
     }),
   });
   return {
@@ -192,6 +198,7 @@ export async function searchHybrid(
   minScore = 0.05,
   nerThreshold = 85,
   candidateDocumentIds?: string[],
+  corpusId?: string,
 ) {
   const response = await apiRequest<RawCombinedResponse>("/api/search/combined", {
     method: "POST",
@@ -202,6 +209,7 @@ export async function searchHybrid(
       min_score: minScore,
       ner_threshold: nerThreshold,
       candidate_document_ids: candidateDocumentIds,
+      corpus_id: corpusId,
       ner_weight: nerWeight,
       bm25_weight: bm25Weight,
     }),
@@ -209,6 +217,7 @@ export async function searchHybrid(
   return {
     query: response.query,
     mode: "hybrid" as const,
+    lexicalMethod: response.lexical_method || "bm25",
     weights: response.weights,
     results: response.results.map((result) => ({
       documentId: result.document_id,
@@ -257,9 +266,9 @@ export async function searchSeparate(
   });
 }
 
-export async function rebuildBM25() {
-  return apiRequest<{ status: string; index: Record<string, unknown> }>(
+export async function rebuildBM25(corpusId?: string, method: "bm25" | "tfidf" = "bm25") {
+  return apiRequest<{ status: string; corpus_id: string; method: string; index: Record<string, unknown> }>(
     "/api/search/bm25/rebuild",
-    { method: "POST" },
+    { method: "POST", body: JSON.stringify({ corpus_id: corpusId, method }) },
   );
 }

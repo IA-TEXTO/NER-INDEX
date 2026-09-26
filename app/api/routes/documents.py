@@ -4,6 +4,7 @@ import logging
 import os
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
@@ -17,9 +18,11 @@ from app.services.ocr_service import OCRService
 from app.services.ner_client import MODELS, NERClient, available_models
 from app.services.ner_index_service import rebuild_ner_index_for_corpus
 from app.services.index_service import IndexService
-from app.services.bm25_service import get_bm25_service
 from app.services.embedding_service import get_embedding_service
 from app.services.corpus_service import corpus_service
+from app.services.lexical_index_service import rebuild_lexical
+from app.services.bm25_service import get_bm25_service
+from app.services.tfidf_service import get_tfidf_service
 
 
 router = APIRouter(
@@ -36,6 +39,7 @@ class NERReindexRequest(BaseModel):
     corpus_id: str | None = Field(None, description="Corpus persistido a reindexar; padrão: corpus ativo")
     all_corpora: bool = Field(False, description="Reprocessa todos os corpora persistidos")
     grouping_threshold: float = Field(85.0, ge=50.0, le=100.0, description="Similaridade mínima para agrupar entidades na indexação")
+    lexical_method: Literal["bm25", "tfidf"] = Field("bm25", description="Índice lexical a reconstruir junto com o NER")
 
 
 @router.get("/ner/models")
@@ -57,6 +61,7 @@ def ner_corpora(db: Session = Depends(get_db)):
     corpora = corpus_service.list(db)
     for corpus in corpora:
         corpus["grouping_threshold"] = corpus_service.ner_grouping_threshold(db, corpus["id"])
+        corpus["lexical_method"] = corpus_service.lexical_method(db, corpus["id"])
     return {"active_corpus_id": corpus_service.active_id(db), "corpora": corpora}
 
 
@@ -83,13 +88,16 @@ async def reindex_ner(request: NERReindexRequest, db: Session = Depends(get_db))
                 db, corpus_id, request.provider, MODELS[request.provider].model_name
             )
             corpus_service.set_ner_grouping_threshold(db, corpus_id, request.grouping_threshold)
+            lexical_method, lexical_index = rebuild_lexical(db, corpus_id, request.lexical_method)
+            result["lexical_method"] = lexical_method
+            result["lexical_index"] = lexical_index
             db.commit()
             results.append({"corpus_id": corpus_id, **result})
     except Exception as exc:
         db.rollback()
         logger.exception("Falha ao reindexar NER")
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return {"status": "ok", "provider": request.provider, "grouping_threshold": request.grouping_threshold, "reindexed": results}
+    return {"status": "ok", "provider": request.provider, "grouping_threshold": request.grouping_threshold, "lexical_method": request.lexical_method, "reindexed": results}
 
 
 @router.get("")
@@ -116,13 +124,14 @@ def list_documents(
         .limit(limit)
     ).scalars().all()
 
-    bm25_service = get_bm25_service(selected_corpus_id)
+    lexical_method = corpus_service.lexical_method(db, selected_corpus_id)
+    lexical_service = get_tfidf_service(selected_corpus_id) if lexical_method == "tfidf" else get_bm25_service(selected_corpus_id)
     embedding_service = get_embedding_service(selected_corpus_id)
-    bm25_files = (bm25_service.INDEX_FILENAME, bm25_service.METADATA_FILENAME)
-    bm25_indexed = all(
-        (bm25_service.index_dir / filename).exists()
-        for filename in bm25_files
-    )
+    if lexical_method == "tfidf":
+        lexical_files = (lexical_service.VECTOR_FILENAME, lexical_service.MATRIX_FILENAME, lexical_service.METADATA_FILENAME)
+    else:
+        lexical_files = (lexical_service.INDEX_FILENAME, lexical_service.METADATA_FILENAME)
+    bm25_indexed = all((lexical_service.index_dir / filename).exists() for filename in lexical_files)
     embedding_status = embedding_service.status()
     embeddings_indexed = bool(embedding_status["persisted"])
 
@@ -227,13 +236,14 @@ async def index_document(
     try:
         bm25_status = {
             "status": "ok",
-            "index": get_bm25_service(selected_corpus_id).rebuild_for_corpus(db, selected_corpus_id),
+            "method": corpus_service.lexical_method(db, selected_corpus_id),
+            "index": rebuild_lexical(db, selected_corpus_id)[1],
         }
     except Exception:
-        logger.exception("Falha ao reconstruir o índice BM25 após upload")
+        logger.exception("Falha ao reconstruir o índice lexical após upload")
         bm25_status = {
             "status": "error",
-            "message": "O documento foi indexado no NER, mas o índice BM25 não foi reconstruído.",
+            "message": "O documento foi indexado no NER, mas o índice lexical não foi reconstruído.",
         }
 
     try:

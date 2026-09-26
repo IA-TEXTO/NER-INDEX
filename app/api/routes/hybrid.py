@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 from app.api.routes.search import search_free_text
 from app.db.database import SessionLocal, get_db
 from app.services.hybrid_service import hybrid_search_service
-from app.services.bm25_service import get_bm25_service
 from app.services.corpus_service import corpus_service
+from app.services.lexical_index_service import search_lexical
 
 
 logger = logging.getLogger(__name__)
@@ -78,17 +78,21 @@ def _search_bm25_in_new_session(
         from sqlalchemy import func, select
         from app.db.models import Document
         corpus_size = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == corpus_id)) or 0)
-        return get_bm25_service(corpus_id).search_db(
+        method, results = search_lexical(
             db,
+            corpus_id,
             query,
             # Each source must provide a sufficiently broad ranked list for
             # score fusion; otherwise a discarded BM25 candidate can never
             # be rescued by a strong NER score.
             top_k=(min(max(top_k * 10, top_k), 1000) if candidate_document_ids is not None else max(top_k, corpus_size)),
             min_score=min_score,
-            corpus_id=corpus_id,
             candidate_document_ids=candidate_document_ids,
         )
+        if method == "tfidf":
+            for result in results:
+                result["bm25_score"] = result["score"]
+        return results
     finally:
         db.close()
 
@@ -101,6 +105,7 @@ async def search_combined(
     # NER calls its remote extractor asynchronously. BM25 runs in parallel
     # with a separate SQLAlchemy session because sessions are not thread-safe.
     corpus_id = request.corpus_id or corpus_service.active_id(db)
+    lexical_method = corpus_service.lexical_method(db, corpus_id)
     ner_task = asyncio.create_task(
         search_free_text(
             query=request.query,
@@ -125,6 +130,7 @@ async def search_combined(
         return {
             "query": request.query,
             "corpus_id": corpus_id,
+            "lexical_method": lexical_method,
             "mode": "separate",
             "ner": {
                 "results": ner_results[: request.top_k],
@@ -142,6 +148,7 @@ async def search_combined(
         return {
             "query": request.query,
             "corpus_id": corpus_id,
+            "lexical_method": lexical_method,
             "mode": "hybrid",
             "results": [],
             "message": "Pelo menos um peso deve ser maior que zero.",
@@ -166,6 +173,7 @@ async def search_combined(
     return {
         "query": request.query,
         "corpus_id": corpus_id,
+        "lexical_method": lexical_method,
         "mode": "hybrid",
         "weights": {
             "bm25": request.bm25_weight,

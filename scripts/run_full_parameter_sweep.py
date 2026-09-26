@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Evaluate the mean P@1/P@3/P@5/P@10 protocol across the parameter grid.
+"""Evaluate all P@K values and select the best P@10 across the parameter grid.
 
 The grouping threshold is an indexing parameter, therefore the NER index is
-rebuilt once for each of its values.  The query NER output and BM25 results do
-not change during the sweep and are cached, while the NER search threshold and
-both Hybrid weights are crossed for every rebuilt index.
+rebuilt once for each of its values. Query NER output and the selected lexical
+retrieval results are cached, while the NER search threshold and Hybrid weights
+are crossed for every rebuilt index.
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ from sqlalchemy import func, select
 
 from app.db.database import SessionLocal
 from app.db.models import Document, EntityMention
-from app.services.bm25_service import get_bm25_service
 from app.services.corpus_service import corpus_service
+from app.services.lexical_index_service import search_lexical
 from app.services.entity_index_score import entity_index_score
 from app.services.evaluation_service import evaluate_ranking
 from app.services.hybrid_service import hybrid_search_service
@@ -38,6 +38,7 @@ from scripts.parameter_sweep import (
     SEARCH_THRESHOLDS,
     average_p_at_ks,
     parameter_grid,
+    selection_score,
 )
 from scripts.run_juristcu_benchmark import _load_benchmark, _result_ids
 
@@ -84,14 +85,66 @@ def _candidate_ids(db, corpus_id: str) -> set[str]:
     )
 
 
+def _render_markdown_report(report: dict[str, Any]) -> str:
+    """Render every full-sweep configuration as an auditable Markdown table."""
+
+    best = report["best"]["precision_at_10"]
+    lines = [
+        f"# Sweep completo Hybrid — {report['benchmark']}",
+        "",
+        f"- Corpus: `{report['corpus_id']}`",
+        f"- Método lexical: `{report['lexical_method'].upper()}`",
+        f"- Modelo NER: `{report['provider']}`",
+        f"- Critério de seleção: **P@10**",
+        f"- Configurações avaliadas: **{report['configuration_count']}**",
+        "",
+        "## Configuração vencedora",
+        "",
+        f"| Indexação | Busca NER | Peso NER | Peso {report['lexical_method'].upper()} | P@1 | P@3 | P@5 | P@10 | Média P@K |",
+        "|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| {grouping}% | {search}% | {ner}% | {bm25}% | {p1:.6f} | {p3:.6f} | {p5:.6f} | {p10:.6f} | {mean:.6f} |".format(
+            grouping=best["grouping_threshold"],
+            search=best["search_threshold"],
+            ner=best["ner_weight"],
+            bm25=best["bm25_weight"],
+            p1=best["p_at_k"]["1"],
+            p3=best["p_at_k"]["3"],
+            p5=best["p_at_k"]["5"],
+            p10=best["p_at_k"]["10"],
+            mean=best["mean_p_at_k"],
+        ),
+        "",
+        "## Todas as configurações",
+        "",
+        f"| Indexação | Busca NER | Peso NER | Peso {report['lexical_method'].upper()} | P@1 | P@3 | P@5 | P@10 | Média P@K |",
+        "|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in report["configurations"]:
+        lines.append(
+            "| {grouping}% | {search}% | {ner}% | {bm25}% | {p1:.6f} | {p3:.6f} | {p5:.6f} | {p10:.6f} | {mean:.6f} |".format(
+                grouping=row["grouping_threshold"],
+                search=row["search_threshold"],
+                ner=row["ner_weight"],
+                bm25=row["bm25_weight"],
+                p1=row["p_at_k"]["1"],
+                p3=row["p_at_k"]["3"],
+                p5=row["p_at_k"]["5"],
+                p10=row["p_at_k"]["10"],
+                mean=row["mean_p_at_k"],
+            )
+        )
+    return "\n".join(lines) + "\n"
+
+
 def run_sweep(
     source_dir: Path,
     output_dir: Path,
     *,
     corpus_id: str | None = None,
+    lexical_method: str = "bm25",
     progress_callback: Callable[[int, int, int, str], None] | None = None,
 ) -> dict[str, Any]:
-    """Run 150 settings and persist the winner by mean P@1/P@3/P@5/P@10."""
+    """Run 150 settings, record every P@K and select the winner by P@10."""
 
     queries, qrels = _load_benchmark(source_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -101,6 +154,10 @@ def run_sweep(
     db = SessionLocal()
     try:
         selected_corpus_id = str(corpus_id or metadata.get("corpus_id") or corpus_service.active_id(db))
+        if lexical_method not in {"bm25", "tfidf"}:
+            raise ValueError("Método lexical inválido; use 'bm25' ou 'tfidf'.")
+        corpus_service.set_lexical_method(db, selected_corpus_id, lexical_method)
+        db.commit()
         # This protocol must use the same local BERTimbau LeNER-Br model for
         # document reindexing and query extraction, regardless of whichever
         # provider happened to be selected for the corpus beforehand.
@@ -136,21 +193,24 @@ def run_sweep(
                 or 0
             )
             pool_size = max(corpus_size, EVALUATION_K)
-            bm25 = get_bm25_service(selected_corpus_id)
             query_cache: dict[str, dict[str, Any]] = {}
             for query_id, query in queries.items():
+                selected_lexical_method, lexical_results = search_lexical(
+                    db,
+                    selected_corpus_id,
+                    query,
+                    top_k=pool_size,
+                    min_score=0.0,
+                )
+                if selected_lexical_method == "tfidf":
+                    for result in lexical_results:
+                        result["bm25_score"] = result["score"]
                 query_cache[query_id] = {
                     # Use the whole corpus, exactly like /search/combined.
-                    # Restricting BM25 to documents with NER mentions made the
+                    # Restricting lexical results to documents with NER mentions made the
                     # prior sweep evaluate a different ranking than the UI.
                     "qrels": qrels.get(query_id, {}),
-                    "bm25": bm25.search_db(
-                        db,
-                        query,
-                        top_k=pool_size,
-                        min_score=0.0,
-                        corpus_id=selected_corpus_id,
-                    ),
+                    "bm25": lexical_results,
                     "ner": {},
                 }
                 query_cache[query_id]["evaluable"] = any(
@@ -214,7 +274,7 @@ def run_sweep(
             progress_callback(grouping_threshold, len(grouping_summaries), TOTAL_INDEX_RUNS, "Avaliação da indexação concluída")
 
     def best() -> dict[str, Any]:
-        return max(configurations, key=lambda row: row["mean_p_at_k"])
+        return max(configurations, key=lambda row: selection_score(row["p_at_k"]))
 
     winning_configuration = best()
     # The five evaluated indexes are temporary states. Restore the winner so
@@ -252,15 +312,17 @@ def run_sweep(
         )
 
     report = {
-        "report_version": 2,
+        "report_version": 4,
         "benchmark": metadata.get("dataset", source_dir.name),
         "corpus_id": selected_corpus_id,
+        "lexical_method": lexical_method,
         "provider": selected_provider,
         "top_k": EVALUATION_K,
         "evaluation": {
-            "metric": "mean_precision_at_k",
+            "metric": "precision_at_10",
             "ks": list(EVALUATION_KS),
-            "label": "Média de P@1, P@3, P@5 e P@10",
+            "label": "P@10 (média macro das consultas avaliáveis)",
+            "reported_metrics": "P@1, P@3, P@5, P@10 e média de P@K",
         },
         "search_thresholds": list(SEARCH_THRESHOLDS),
         "grouping_thresholds": list(INDEXING_GROUPING_THRESHOLDS),
@@ -269,17 +331,18 @@ def run_sweep(
         "parameter_definition": {
             "grouping_threshold": "Similaridade mínima (%) para consolidar entidades na indexação NER.",
             "search_threshold": "Similaridade mínima (%) para correspondência de entidades na busca NER.",
-            "weights": "Peso NER entre 10% e 50%; BM25 é sempre o complemento até 100%.",
+            "weights": f"Peso NER entre 10% e 50%; {lexical_method.upper()} é sempre o complemento até 100%.",
         },
-        "retrieval_scope": "Todo o corpus persistido; sem filtro de pool NER para BM25 ou qrels.",
+        "retrieval_scope": "Todo o corpus persistido; método lexical selecionado e qrels do benchmark.",
         "ner_query_errors": ner_query_errors,
         "grouping_runs": grouping_summaries,
         "configurations": configurations,
-        "best": {"mean_precision_at_k": winning_configuration},
+        "best": {"precision_at_10": winning_configuration},
         "applied_configuration": {
             **winning_configuration,
             "ner_provider": selected_provider,
             "top_k": EVALUATION_K,
+            "lexical_min_score": 0.0,
             "bm25_min_score": 0.0,
             "index_rebuild": applied_index,
         },
@@ -287,16 +350,19 @@ def run_sweep(
     (output_dir / "full_parameter_sweep.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    (output_dir / "full_parameter_sweep.md").write_text(
+        _render_markdown_report(report), encoding="utf-8"
+    )
     with (output_dir / "full_parameter_sweep.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow([
-            "grouping_threshold", "search_threshold", "ner_weight", "bm25_weight",
+            "lexical_method", "grouping_threshold", "search_threshold", "ner_weight", "bm25_weight",
             "effective_ner_weight", "effective_bm25_weight", "p_at_1", "p_at_3",
             "p_at_5", "p_at_10", "mean_p_at_k",
         ])
         for row in configurations:
             writer.writerow([
-                row["grouping_threshold"], row["search_threshold"], row["ner_weight"],
+                lexical_method, row["grouping_threshold"], row["search_threshold"], row["ner_weight"],
                 row["bm25_weight"], row["effective_ner_weight"], row["effective_bm25_weight"],
                 row["p_at_k"]["1"], row["p_at_k"]["3"], row["p_at_k"]["5"],
                 row["p_at_k"]["10"], row["mean_p_at_k"],
@@ -309,11 +375,13 @@ def main() -> None:
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--corpus-id")
+    parser.add_argument("--lexical-method", choices=("bm25", "tfidf"), default="bm25")
     args = parser.parse_args()
     report = run_sweep(
         args.source_dir,
         args.output_dir,
         corpus_id=args.corpus_id,
+        lexical_method=args.lexical_method,
     )
     print(json.dumps(report["best"], ensure_ascii=False, indent=2))
 

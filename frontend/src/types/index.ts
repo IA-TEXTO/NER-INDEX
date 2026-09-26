@@ -77,6 +77,7 @@ export interface SearchResponse {
   results: SearchResult[];
   totalDocuments?: number;
   mode?: RetrievalMethod;
+  lexicalMethod?: "bm25" | "tfidf";
   weights?: {
     ner: number;
     bm25: number;
@@ -128,6 +129,7 @@ export interface Experiment {
 export interface ExperimentResult {
   query: string;
   method: RetrievalMethod;
+  lexicalMethod?: "bm25" | "tfidf";
   nerWeight?: number;
   bm25Weight?: number;
   documentId: string;

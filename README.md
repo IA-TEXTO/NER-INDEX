@@ -2,6 +2,9 @@
 
 **BertIndex** é uma plataforma experimental de Recuperação de Informação para comparar estratégias de busca sobre o mesmo corpus documental e o mesmo texto produzido pelo OCR.
 
+Para a descrição técnica completa da arquitetura, dos rankings e do protocolo
+dos experimentos, consulte [DOCUMENTACAO_TECNICA.md](DOCUMENTACAO_TECNICA.md).
+
 O projeto mantém três estratégias independentes:
 
 - **NER / Entity Search**: recuperação baseada em entidades nomeadas, como pessoas e locais;
@@ -500,7 +503,8 @@ Páginas disponíveis:
 - **Busca**: NER, BM25, Hybrid e comparação separada;
 - **Documentos**: upload real para o pipeline;
 - **Indexação**: status e rebuild do índice;
-- **Experimentos**: comparações, sweep de pesos, métricas e exportação;
+- **Experimentos**: comparações entre NER, BM25, Hybrid e embeddings, sweep de pesos, métricas e exportação;
+- **Sweep completo**: descoberta da melhor configuração Hybrid com BERTimbau;
 - **Configurações**: status e URL da API.
 
 A camada HTTP fica em `frontend/src/api/` e usa a variável `VITE_API_URL` durante o build. Em desenvolvimento local, o valor padrão é `http://localhost:8008`; no container de produção, o Compose usa `/backend`.
@@ -526,13 +530,23 @@ npm run dev
 Na página **Experimentos**, é possível:
 
 - executar várias consultas em um único run;
-- selecionar NER, BM25 e Hybrid simultaneamente;
+- selecionar NER, BM25, Hybrid e embeddings simultaneamente;
 - configurar `top_k`, `min_score` e threshold NER;
 - configurar os pesos do Hybrid;
-- visualizar score médio e score por consulta;
+- visualizar métricas médias, P@K, métricas por consulta e gráficos comparativos;
 - executar varredura de pesos;
 - exportar CSV e JSON;
 - registrar os parâmetros do experimento.
+
+Essa é a área de **comparação normal de modelos**. Todos os métodos consultam o
+corpus inteiro do experimento, inclusive quando são executados juntos; assim o
+ranking Hybrid não muda conforme outros modelos são marcados. Embeddings
+permanece uma estratégia independente: ele não participa da fórmula Hybrid.
+
+O botão **Sweep de pesos** nessa mesma área segue o protocolo Hybrid do Sweep
+completo: fixa o corpus escolhido, `Top-K=10`, `min_score=0` e testa NER em
+10%, 20%, 30%, 40% e 50% (BM25 recebe o complemento). P@1, P@3, P@5 e P@10 são
+registrados, mas P@10 escolhe a configuração vencedora.
 
 O threshold NER de busca padrão é **85**. Em **Indexação**, o campo
 **Similaridade para agrupar entidades** permite definir, para cada corpus, o
@@ -549,15 +563,27 @@ qrels e resultados do sweep. Em **Experimentos salvos**, **Ver gráficos** abre
 as métricas arquivadas sem repetir as buscas; **Importar** reativa o corpus
 associado para uma nova execução.
 
-O sweep completo seleciona a configuração pela **média de P@1, P@3, P@5 e
-P@10**, usando os qrels associados ao corpus selecionado. A indexação e a
-extração de entidades das consultas usam
-sempre o modelo local **BERTimbau LeNER-Br** (`bertimbau-lenerbr`),
-independentemente do provedor NER configurado anteriormente no corpus.
-Ele cruza threshold de busca entre **50% e 100%**, similaridade na indexação
-entre **60% e 100%**, e peso NER entre **10% e 50%** (BM25 recebe o complemento),
-sempre em passos de 10. O runner reindexa o NER a cada limiar e produz
-`full_parameter_sweep.json` e `.csv` com **150** configurações:
+### Sweep completo de configuração Hybrid
+
+A página **Sweep completo** não compara métodos. Ela avalia **somente o
+ranking Hybrid (NER + BM25)** para descobrir a melhor configuração. A execução
+registra **P@1, P@3, P@5 e P@10**, mas a seleção usa exclusivamente a média
+macro de **P@10** das consultas que tenham ao menos um qrel positivo; BM25 e
+qrels usam sempre o corpus inteiro, sem restringir o
+ranking a documentos que tenham menções NER.
+
+A indexação e a extração de entidades das consultas usam sempre o modelo local
+**BERTimbau LeNER-Br** (`bertimbau-lenerbr`), independentemente do provedor NER
+configurado anteriormente no corpus. O sweep cruza:
+
+- threshold NER de busca: **50% a 100%**, passo 10;
+- similaridade de agrupamento na indexação: **60% a 100%**, passo 10;
+- peso NER: **10% a 50%**, passo 10;
+- peso BM25: complemento do NER até 100%.
+
+São **150 configurações**. O runner reindexa o NER para cada limiar de
+agrupamento, aplica novamente a indexação vencedora ao terminar e produz
+`full_parameter_sweep.json`, `.csv` e `.md` com a tabela completa:
 
 ```bash
 python3 -m scripts.run_full_parameter_sweep \
@@ -566,8 +592,14 @@ python3 -m scripts.run_full_parameter_sweep \
 ```
 
 Ao terminar, o corpus é reindexado automaticamente com a configuração
-vencedora, para que a busca normal reproduza o ranking que originou a média
-de P@K.
+vencedora, para que a busca normal reproduza o ranking que originou o P@10
+vencedor.
+
+Para conferir uma configuração vencedora na página **Experimentos**, selecione
+o mesmo corpus já reindexado, deixe apenas **Hybrid** marcado e use `Top-K=10`,
+`min_score=0`, o threshold e os pesos exibidos no resultado do sweep. Nesse
+modo, o Hybrid consulta o corpus inteiro e reproduz o protocolo do sweep; ao
+marcar vários métodos, ele continua consultando o corpus inteiro.
 
 Informe uma consulta por linha:
 
@@ -606,10 +638,18 @@ documento relevante.
 O dataset é sintético e serve para validar o pipeline; ele não representa
 orientação jurídica nem um corpus oficial.
 
-Na página **Experimentos**, use **Indexar e carregar benchmark**. O botão
-insere os textos no corpus, cria as menções de entidades, reconstrói o BM25
-e atualiza embeddings antes de preencher as consultas e os julgamentos.
-Também é possível executar a indexação manualmente no serviço da API:
+Importe o benchmark pelo endpoint abaixo ou execute a indexação manualmente no
+serviço da API. A operação insere os textos no corpus, cria as menções de
+entidades, reconstrói o BM25 e atualiza embeddings antes de disponibilizar as
+consultas e os julgamentos no catálogo de corpora:
+
+```bash
+curl -X POST http://localhost:8008/api/experiments/dataset/import \
+  -H 'Content-Type: application/json' \
+  -d '{"rebuild_embeddings":true}'
+```
+
+Alternativamente:
 
 ```bash
 docker compose exec api \
@@ -623,11 +663,11 @@ disponível em `GET /api/experiments/dataset`.
 
 ### Importar corpus externo para experimentos
 
-O catálogo da página **Experimentos** também permite ativar um corpus preparado
-no banco PostgreSQL usado pela API. O primeiro corpus disponível é o
-**Ulysses-RFCorpus**, formado por proposições legislativas e julgamentos de
-relevance feedback. Após selecionar **Ulysses-RFCorpus** em **Importar corpus
-preparado** e clicar em **Importar corpus**, o sistema:
+Um corpus externo preparado pode ser importado para o banco PostgreSQL da API.
+O primeiro corpus disponível é o **Ulysses-RFCorpus**, formado por proposições
+legislativas e julgamentos de relevance feedback. Após chamar o endpoint de
+importação, ele aparece em **Experimentos → Corpus indexado** para ativação e
+execução das comparações. Na primeira importação, o sistema:
 
 1. cria um corpus isolado no PostgreSQL, preservando os corpora já importados;
 2. na primeira importação, executa NER e grava `entities` e `entity_mentions`;

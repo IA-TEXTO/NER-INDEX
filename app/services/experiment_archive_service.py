@@ -107,6 +107,8 @@ class ExperimentArchiveService:
             "metrics": metrics,
             "per_query": list(payload.get("per_query") or []),
             "results": list(payload.get("results") or []),
+            "queries_data": list(payload.get("queries_data") or []),
+            "qrels_data": list(payload.get("qrels_data") or []),
             "config": config,
             "import": {"corpus_id": payload.get("corpus_id"), "dataset": payload.get("dataset")},
         }
@@ -152,6 +154,35 @@ class ExperimentArchiveService:
             writer.writeheader()
             writer.writerows([{key: row.get(key, "") for key in fields} for row in rows])
 
+    @staticmethod
+    def _markdown_value(value: Any) -> str:
+        """Render archive data safely inside a Markdown table cell."""
+
+        if value is None:
+            return "—"
+        if isinstance(value, float):
+            return f"{value:.6f}"
+        return str(value).replace("|", "\\|").replace("\n", " ") or "—"
+
+    def _markdown_table(
+        self,
+        headers: list[tuple[str, str]],
+        rows: list[dict[str, Any]],
+        *,
+        empty: str,
+    ) -> list[str]:
+        if not rows:
+            return [empty]
+        lines = [
+            "| " + " | ".join(label for label, _ in headers) + " |",
+            "|" + "|".join("---:" if index else "---" for index, _ in enumerate(headers)) + "|",
+        ]
+        for row in rows:
+            lines.append(
+                "| " + " | ".join(self._markdown_value(row.get(key)) for _, key in headers) + " |"
+            )
+        return lines
+
     def _render_report(
         self,
         benchmark: dict[str, Any],
@@ -178,49 +209,98 @@ class ExperimentArchiveService:
             f"- Peso NER/BM25: **{self._number(config.get('nerWeight', 0.0)):.2f} / {self._number(config.get('bm25Weight', 0.0)):.2f}**.",
             f"- Consultas: **{benchmark['queries']}**; julgamentos: **{benchmark['qrels']}**.",
             "",
-            "## Métricas agregadas",
+            "## Métricas agregadas por método",
             "",
-            f"| Método | P@{top_k} | Recall@{top_k} | F1@{top_k} | nDCG@{top_k} |",
-            "|---|---:|---:|---:|---:|",
         ]
+        metric_rows = []
         for item in summary:
-            lines.append(
-                "| {method} | {precision:.4f} | {recall:.4f} | {f1:.4f} | {ndcg:.4f} |".format(
-                    method=str(item.get("method") or "—").upper(),
-                    precision=self._number(item.get("precision")),
-                    recall=self._number(item.get("recall")),
-                    f1=self._number(item.get("f1")),
-                    ndcg=self._number(item.get("ndcg")),
-                )
-            )
-        if not summary:
-            lines.append("| — | 0.0000 | 0.0000 | 0.0000 | 0.0000 |")
+            p_at_k = item.get("pAtK") or item.get("p_at_k") or {}
+            metric_rows.append({
+                "method": str(item.get("method") or "—").upper(),
+                **{f"p_at_{k}": self._number(p_at_k.get(str(k), p_at_k.get(k, 0))) for k in (1, 3, 5, 10)},
+                "mean_p_at_k": self._number(item.get("meanPAtK", item.get("mean_p_at_k"))),
+                "recall": self._number(item.get("recall")),
+                "f1": self._number(item.get("f1")),
+                "ndcg": self._number(item.get("ndcg")),
+            })
+        lines.extend(self._markdown_table(
+            [
+                ("Método", "method"), ("P@1", "p_at_1"), ("P@3", "p_at_3"),
+                ("P@5", "p_at_5"), ("P@10", "p_at_10"), ("Média P@K", "mean_p_at_k"),
+                (f"Recall@{top_k}", "recall"), (f"F1@{top_k}", "f1"), (f"nDCG@{top_k}", "ndcg"),
+            ],
+            metric_rows,
+            empty="Nenhuma métrica agregada foi calculada.",
+        ))
 
         lines.extend(["", "## Varredura de pesos híbridos", ""])
         if sweep:
-            lines.extend([
-                "| Peso NER | Peso BM25 | P@K | Recall@K | F1@K | nDCG@K |",
-                "|---:|---:|---:|---:|---:|---:|",
-            ])
+            sweep_rows = []
             for row in sweep:
-                lines.append(
-                    "| {ner:.2f} | {bm25:.2f} | {precision:.4f} | {recall:.4f} | {f1:.4f} | {ndcg:.4f} |".format(
-                        ner=self._number(row.get("nerWeight", row.get("ner_weight"))),
-                        bm25=self._number(row.get("bm25Weight", row.get("bm25_weight"))),
-                        precision=self._number(row.get("precision")),
-                        recall=self._number(row.get("recall")),
-                        f1=self._number(row.get("f1")),
-                        ndcg=self._number(row.get("ndcg")),
-                    )
-                )
+                p_at_k = row.get("pAtK") or row.get("p_at_k") or {}
+                sweep_rows.append({
+                    "ner": self._number(row.get("nerWeight", row.get("ner_weight"))),
+                    "bm25": self._number(row.get("bm25Weight", row.get("bm25_weight"))),
+                    **{f"p_at_{k}": self._number(p_at_k.get(str(k), p_at_k.get(k, 0))) for k in (1, 3, 5, 10)},
+                    "mean_p_at_k": self._number(row.get("meanPAtK", row.get("mean_p_at_k"))),
+                    "recall": self._number(row.get("recall")),
+                    "f1": self._number(row.get("f1")),
+                    "ndcg": self._number(row.get("ndcg")),
+                })
+            lines.extend(self._markdown_table(
+                [
+                    ("Peso NER", "ner"), ("Peso BM25", "bm25"), ("P@1", "p_at_1"),
+                    ("P@3", "p_at_3"), ("P@5", "p_at_5"), ("P@10", "p_at_10"),
+                    ("Média P@K", "mean_p_at_k"), ("Recall@10", "recall"),
+                    ("F1@10", "f1"), ("nDCG@10", "ndcg"),
+                ],
+                sweep_rows,
+                empty="Nenhuma varredura de pesos foi executada nesta execução.",
+            ))
         else:
             lines.append("Nenhuma varredura de pesos foi executada nesta execução.")
+
+        lines.extend(["", "## Avaliação por consulta", ""])
+        per_query = list(benchmark.get("per_query") or [])
+        per_query_headers = list(dict.fromkeys(
+            key for row in per_query for key in row.keys()
+        ))
+        lines.extend(self._markdown_table(
+            [(header, header) for header in per_query_headers],
+            per_query,
+            empty="Nenhuma métrica por consulta foi arquivada.",
+        ))
+
+        lines.extend(["", "## Rankings recuperados", ""])
+        lines.extend(self._markdown_table(
+            [
+                ("Consulta", "query"), ("Método", "method"), ("Documento", "documentId"),
+                ("Título", "documentTitle"), ("Rank", "rank"), ("Score", "score"),
+                ("Score NER", "nerScore"), ("Score BM25", "bm25Score"), ("Fonte", "source"),
+            ],
+            list(benchmark.get("results") or []),
+            empty="Nenhum ranking foi arquivado.",
+        ))
+
+        lines.extend(["", "## Consultas", ""])
+        lines.extend(self._markdown_table(
+            [("ID", "query_id"), ("Texto", "text")],
+            list(benchmark.get("queries_data") or []),
+            empty="Nenhuma consulta foi arquivada.",
+        ))
+
+        lines.extend(["", "## Julgamentos de relevância (qrels)", ""])
+        lines.extend(self._markdown_table(
+            [("Consulta", "query_id"), ("Documento", "document_id"), ("Relevância", "score")],
+            list(benchmark.get("qrels_data") or []),
+            empty="Nenhum julgamento de relevância foi arquivado.",
+        ))
 
         lines.extend([
             "",
             "## Evidências arquivadas",
             "",
-            "- `benchmark_results.json`: parâmetros, métricas, resultados e métricas por consulta.",
+            "- `benchmark_results.json`: parâmetros, métricas, resultados, consultas e qrels.",
             "- `config.json`: configuração reproduzível da interface.",
             "- `summary.csv`, `per_query.csv`, `results.csv`, `queries.csv` e `qrels.csv`: dados tabulares para auditoria e exportação.",
             "- `hybrid_weight_sweep.json`: resultados da varredura de pesos, quando executada.",

@@ -16,7 +16,9 @@ export interface ExperimentExecutionConfig {
   // threshold hiding potentially relevant documents.
   minScore: number;
   nerThreshold: number;
-  /** Optional common pool used to make archived benchmark comparisons fair. */
+  /** Corpus pinned to this execution; never depend on the global active corpus. */
+  corpusId?: string;
+  /** Preserved for archived runs; new executions always evaluate the full corpus. */
   candidateDocumentIds?: string[];
 }
 
@@ -118,6 +120,7 @@ export interface PersistedCorpus {
   title: string;
   description?: string;
   active: boolean;
+  lexical_method?: "bm25" | "tfidf";
   documents: number;
   entities: number;
   mentions: number;
@@ -162,6 +165,7 @@ export interface FullParameterSweepJob {
   corpus_id: string;
   benchmark_id: string;
   benchmark: string;
+  lexical_method?: "bm25" | "tfidf";
   ner_provider?: string;
   ner_model?: string;
   top_k: number;
@@ -184,21 +188,23 @@ export interface FullParameterSweepConfiguration {
   effective_bm25_weight: number;
   /** Macro P@K for each cutoff in the evaluation protocol. */
   p_at_k: Record<"1" | "3" | "5" | "10", number>;
-  /** Arithmetic mean of P@1, P@3, P@5 and P@10; used to select the winner. */
+  /** Descriptive arithmetic mean of P@1, P@3, P@5 and P@10. */
   mean_p_at_k: number;
 }
 
 export interface FullParameterSweepReport {
-  /** Version 2 selects the winner by mean P@1/P@3/P@5/P@10. */
+  /** Version 4 records lexical method and selects the winner by P@10. */
   report_version?: number;
   benchmark: string;
   corpus_id: string;
+  lexical_method: "bm25" | "tfidf";
   provider: string;
   top_k: number;
   evaluation: {
-    metric: "mean_precision_at_k";
+    metric: "precision_at_10";
     ks: Array<1 | 3 | 5 | 10>;
     label: string;
+    reported_metrics?: string;
   };
   search_thresholds: number[];
   grouping_thresholds: number[];
@@ -211,10 +217,11 @@ export interface FullParameterSweepReport {
     evaluable_queries: number;
   }>;
   configurations: FullParameterSweepConfiguration[];
-  best: { mean_precision_at_k: FullParameterSweepConfiguration };
+  best: { precision_at_10: FullParameterSweepConfiguration };
   applied_configuration: FullParameterSweepConfiguration & {
     ner_provider: string;
     top_k: 10;
+    lexical_min_score: 0;
     bm25_min_score: 0;
   };
 }
@@ -278,6 +285,7 @@ export function listFullParameterSweepOptions() {
 
 export function startFullParameterSweep(payload: {
   corpus_id: string;
+  lexical_method: "bm25" | "tfidf";
 }) {
   return apiRequest<FullParameterSweepJob>("/api/experiments/full-parameter-sweep", {
     method: "POST",
@@ -342,9 +350,6 @@ export async function runExperiment(
   config: ExperimentExecutionConfig,
 ): Promise<ExperimentResult[]> {
   const queries = config.queries.map((query) => query.trim()).filter(Boolean);
-  const candidateIds = config.candidateDocumentIds?.map(String);
-  const candidateSet = candidateIds?.length ? new Set(candidateIds) : undefined;
-  const standaloneHybrid = config.methods.length === 1 && config.methods[0] === "hybrid";
   const requestTopK = config.topK;
 
   // A full benchmark can contain dozens of queries. Running every query and
@@ -360,11 +365,11 @@ export async function runExperiment(
             let response: SearchResponse;
 
             if (method === "ner") {
-              response = await searchNER(query, requestTopK, config.nerThreshold);
+              response = await searchNER(query, requestTopK, config.nerThreshold, config.corpusId);
             } else if (method === "bm25") {
-              response = await searchBM25(query, requestTopK, config.minScore, candidateIds);
+              response = await searchBM25(query, requestTopK, config.minScore, undefined, config.corpusId);
             } else if (method === "embeddings") {
-              response = await searchEmbeddings(query, requestTopK, config.minScore, candidateIds);
+              response = await searchEmbeddings(query, requestTopK, config.minScore, undefined, config.corpusId);
             } else {
               response = await searchHybrid(
                 query,
@@ -373,10 +378,11 @@ export async function runExperiment(
                 config.bm25Weight,
                 config.minScore,
                 config.nerThreshold,
-                // A Hybrid-only run is the reproducibility path for the full
-                // sweep, which evaluates the entire corpus. Multi-model
-                // comparison keeps its explicit common candidate pool.
-                standaloneHybrid ? undefined : candidateIds,
+                // Every normal experiment uses the complete persisted corpus.
+                // This makes Hybrid invariant to the other selected methods
+                // and identical to the retrieval scope used by the full sweep.
+                undefined,
+                config.corpusId,
               );
             }
 
@@ -388,13 +394,13 @@ export async function runExperiment(
         }),
       );
 
-      return responses.flatMap(({ method, response }) =>
+          return responses.flatMap(({ method, response }) =>
         response.results
-          .filter((result) => (method === "hybrid" && standaloneHybrid) || !candidateSet || candidateSet.has(result.documentId))
           .slice(0, config.topK)
           .map((result, index) => ({
           query,
           method,
+          lexicalMethod: response.lexicalMethod,
           nerWeight: method === "hybrid" ? config.nerWeight : undefined,
           bm25Weight: method === "hybrid" ? config.bm25Weight : undefined,
           documentId: result.documentId,

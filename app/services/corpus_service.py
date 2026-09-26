@@ -17,6 +17,7 @@ DEFAULT_NER_GROUPING_THRESHOLD = 85.0
 
 class CorpusService:
     DEFAULT_ID = DEFAULT_CORPUS_ID
+    LEXICAL_METHODS = {"bm25", "tfidf"}
 
     @staticmethod
     def normalize_id(value: str) -> str:
@@ -119,6 +120,26 @@ class CorpusService:
         ner = dict(metadata.get("ner", {}))
         ner["grouping_threshold"] = min(max(float(threshold), 50.0), 100.0)
         metadata["ner"] = ner
+        corpus.metadata_json = json.dumps(metadata, ensure_ascii=False)
+        return corpus
+
+    def lexical_method(self, db, corpus_id: str) -> str:
+        corpus = db.get(Corpus, self.normalize_id(corpus_id))
+        if corpus is None:
+            return "bm25"
+        metadata = json.loads(corpus.metadata_json or "{}")
+        method = str(metadata.get("lexical_method", "bm25")).lower()
+        return method if method in self.LEXICAL_METHODS else "bm25"
+
+    def set_lexical_method(self, db, corpus_id: str, method: str) -> Corpus:
+        method = str(method).lower()
+        if method not in self.LEXICAL_METHODS:
+            raise ValueError("Método lexical inválido; use 'bm25' ou 'tfidf'.")
+        corpus = db.get(Corpus, self.normalize_id(corpus_id))
+        if corpus is None:
+            raise LookupError("Corpus não encontrado.")
+        metadata = json.loads(corpus.metadata_json or "{}")
+        metadata["lexical_method"] = method
         corpus.metadata_json = json.dumps(metadata, ensure_ascii=False)
         return corpus
 

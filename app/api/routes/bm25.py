@@ -3,8 +3,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.services.bm25_service import get_bm25_service
 from app.services.corpus_service import corpus_service
+from app.services.lexical_index_service import rebuild_lexical, search_lexical
 
 router = APIRouter(prefix="/search", tags=["BM25 Search"])
 
@@ -22,18 +22,28 @@ class BM25SearchRequest(BaseModel):
 def search_bm25(request: BM25SearchRequest, db: Session = Depends(get_db)):
     corpus_id = request.corpus_id or corpus_service.active_id(db)
     candidates = set(request.candidate_document_ids) if request.candidate_document_ids else None
-    results = get_bm25_service(corpus_id).search_db(db, request.query, top_k=request.top_k, min_score=request.min_score, corpus_id=corpus_id, candidate_document_ids=candidates)
+    method, results = search_lexical(db, corpus_id, request.query, top_k=request.top_k, min_score=request.min_score, candidate_document_ids=candidates)
+    if method == "tfidf":
+        for result in results:
+            result["bm25_score"] = result["score"]
     return {"query": request.query, "top_k": request.top_k, "min_score": request.min_score,
-            "corpus_id": corpus_id, "model": "BM25 Okapi", "normalization": "max_per_query", "results": results}
+            "corpus_id": corpus_id, "method": method, "model": "TF-IDF cosine" if method == "tfidf" else "BM25 Okapi", "normalization": "max_per_query", "results": results}
+
+
+class LexicalRebuildRequest(BaseModel):
+    corpus_id: str | None = None
+    method: str | None = Field(None, pattern="^(bm25|tfidf)$")
 
 
 @router.post("/bm25/rebuild")
-def rebuild_bm25(db: Session = Depends(get_db)):
-    corpus_id = corpus_service.active_id(db)
-    return {"status": "ok", "corpus_id": corpus_id, "index": get_bm25_service(corpus_id).rebuild_for_corpus(db, corpus_id)}
+def rebuild_bm25(request: LexicalRebuildRequest | None = None, db: Session = Depends(get_db)):
+    corpus_id = (request.corpus_id if request else None) or corpus_service.active_id(db)
+    method, stats = rebuild_lexical(db, corpus_id, request.method if request else None)
+    return {"status": "ok", "corpus_id": corpus_id, "method": method, "index": stats}
 
 
 @router.get("/bm25/status")
 def bm25_status(db: Session = Depends(get_db)):
     corpus_id = corpus_service.active_id(db)
-    return {"corpus_id": corpus_id, **get_bm25_service(corpus_id).status()}
+    method = corpus_service.lexical_method(db, corpus_id)
+    return {"corpus_id": corpus_id, "method": method}

@@ -178,14 +178,17 @@ class TfidfService:
         )
         return stats
 
-    def rebuild(self, db) -> dict[str, Any]:
+    def rebuild(self, db, corpus_id: str | None = None) -> dict[str, Any]:
         """Rebuild the persisted index from the SQL documents table."""
 
         from sqlalchemy import select
 
         from app.db.models import Document
 
-        documents = db.execute(select(Document).order_by(Document.id)).scalars().all()
+        statement = select(Document)
+        if corpus_id is not None:
+            statement = statement.where(Document.corpus_id == corpus_id)
+        documents = db.execute(statement.order_by(Document.id)).scalars().all()
         return self.rebuild_from_documents(documents)
 
     def search_db(
@@ -195,6 +198,8 @@ class TfidfService:
         *,
         top_k: int = 10,
         min_score: float = 0.05,
+        corpus_id: str | None = None,
+        candidate_document_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Ensure the index represents the current corpus and return ranked hits."""
 
@@ -202,7 +207,10 @@ class TfidfService:
 
         from app.db.models import Document
 
-        documents = db.execute(select(Document).order_by(Document.id)).scalars().all()
+        statement = select(Document)
+        if corpus_id is not None:
+            statement = statement.where(Document.corpus_id == corpus_id)
+        documents = db.execute(statement.order_by(Document.id)).scalars().all()
         current_signature = self._signature(documents)
 
         with self._lock:
@@ -217,7 +225,10 @@ class TfidfService:
             self.rebuild_from_documents(documents)
 
         documents_by_id = {self._document_id(document): document for document in documents}
-        results = self.search(query, top_k=top_k, min_score=min_score)
+        results = self.search(query, top_k=len(documents), min_score=min_score)
+        if candidate_document_ids is not None:
+            results = [r for r in results if (documents_by_id.get(r["document_id_internal"]) and documents_by_id[r["document_id_internal"]].external_id in candidate_document_ids)]
+        results = results[:top_k]
         for result in results:
             document = documents_by_id.get(result["document_id_internal"])
             if document is None:
@@ -378,6 +389,31 @@ class TfidfService:
             "index_dir": str(self.index_dir),
         }
 
+    def status(self) -> dict[str, Any]:
+        """Return the same persistence diagnostics exposed by BM25."""
+
+        with self._lock:
+            persisted = all(
+                (self.index_dir / filename).exists()
+                for filename in (
+                    self.VECTOR_FILENAME,
+                    self.MATRIX_FILENAME,
+                    self.DOCUMENT_IDS_FILENAME,
+                    self.METADATA_FILENAME,
+                )
+            )
+            stats = self._stats_locked()
+            if not self._loaded and persisted:
+                try:
+                    metadata = json.loads(
+                        (self.index_dir / self.METADATA_FILENAME).read_text(encoding="utf-8")
+                    )
+                    stats["documents"] = int(metadata.get("documents", 0))
+                    stats["vocabulary"] = int(metadata.get("vocabulary", 0))
+                except (OSError, TypeError, ValueError):
+                    persisted = False
+            return {**stats, "loaded": self._loaded, "persisted": persisted}
+
     def _vocabulary_size(self) -> int:
         if self._vectorizer is None:
             return 0
@@ -385,3 +421,16 @@ class TfidfService:
 
 
 tfidf_service = TfidfService()
+_corpus_services: dict[str, TfidfService] = {}
+_corpus_services_lock = threading.RLock()
+
+
+def get_tfidf_service(corpus_id: str) -> TfidfService:
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(corpus_id)).strip("-") or "default"
+    with _corpus_services_lock:
+        service = _corpus_services.get(safe_id)
+        if service is None:
+            root = Path(os.getenv("TFIDF_INDEX_DIR", "data/tfidf"))
+            service = TfidfService(index_dir=root / safe_id)
+            _corpus_services[safe_id] = service
+        return service

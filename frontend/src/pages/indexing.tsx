@@ -21,6 +21,7 @@ export function IndexingPage() {
   const [selectedCorpusId, setSelectedCorpusId] = useState("");
   const [allCorpora, setAllCorpora] = useState(false);
   const [groupingThreshold, setGroupingThreshold] = useState(85);
+  const [lexicalMethod, setLexicalMethod] = useState<"bm25" | "tfidf">("bm25");
 
   useEffect(() => {
     Promise.all([getNERModels(), getNERCorpora()])
@@ -29,6 +30,8 @@ export function IndexingPage() {
         setSelectedModel(response.selected_provider);
         setCorpora(corpusResponse.corpora);
         setSelectedCorpusId(response.corpus_id || corpusResponse.active_corpus_id);
+        const selected = corpusResponse.corpora.find((corpus) => corpus.id === (response.corpus_id || corpusResponse.active_corpus_id));
+        setLexicalMethod(selected?.lexical_method || "bm25");
         setGroupingThreshold(response.grouping_threshold);
       })
       .catch(() => setMessage("Não foi possível carregar os modelos e corpora NER."));
@@ -39,8 +42,8 @@ export function IndexingPage() {
     setRunning(true);
     setMessage("");
     try {
-      const response = await reindexNER(selectedModel, selectedCorpusId, allCorpora, groupingThreshold);
-      setMessage(`NER ${models.find((model) => model.id === selectedModel)?.name || selectedModel} aplicado em ${response.reindexed.length} base(s), com agrupamento por similaridade ≥ ${response.grouping_threshold.toFixed(1)}%.`);
+      const response = await reindexNER(selectedModel, selectedCorpusId, allCorpora, groupingThreshold, lexicalMethod);
+      setMessage(`NER ${models.find((model) => model.id === selectedModel)?.name || selectedModel} + ${response.lexical_method === "tfidf" ? "TF-IDF" : "BM25"} aplicado(s) em ${response.reindexed.length} base(s), com agrupamento por similaridade ≥ ${response.grouping_threshold.toFixed(1)}%.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível reindexar as entidades.");
     } finally {
@@ -65,8 +68,8 @@ export function IndexingPage() {
     setRunning(true);
     setMessage("");
     try {
-      const response = await rebuildBM25();
-      setMessage("Índice BM25 reconstruído: " + JSON.stringify(response.index));
+      const response = await rebuildBM25(selectedCorpusId || undefined, lexicalMethod);
+      setMessage(`Índice ${response.method === "tfidf" ? "TF-IDF" : "BM25"} reconstruído para ${response.corpus_id}: ` + JSON.stringify(response.index));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível reconstruir o índice.");
     } finally {
@@ -76,13 +79,13 @@ export function IndexingPage() {
 
   return (
     <div>
-      <PageIntro eyebrow="Pipeline control" title="Indexação" description="O mesmo texto OCR alimenta índices independentes de NER, BM25 e embeddings; o Hybrid usa somente NER + BM25." action={<Button onClick={rebuildNERIndex} disabled={running || !selectedModel}><RefreshCw size={16} className={running ? "animate-spin" : ""} />Reindexar NER</Button>} />
+      <PageIntro eyebrow="Pipeline control" title="Indexação" description="O texto OCR alimenta os índices de NER, recuperação lexical (BM25 ou TF-IDF) e embeddings." action={<Button onClick={rebuildNERIndex} disabled={running || !selectedModel}><RefreshCw size={16} className={running ? "animate-spin" : ""} />Aplicar configuração</Button>} />
 
       {message && <div className="mb-5 rounded-xl border border-border bg-surface px-4 py-3 text-sm text-muted-foreground">{message}</div>}
 
       <div className="grid gap-5 xl:grid-cols-3">
         <PipelineCard title="NER / Entity Index" description="Entidades nomeadas, normalização e menções no PostgreSQL." icon={Network} color="text-cyan-300" steps={nerSteps} />
-        <PipelineCard title="BM25 / Lexical Index" description="Índice invertido de frequências e comprimentos do documento completo." icon={Sparkles} color="text-violet-300" steps={bm25Steps} />
+        <PipelineCard title={`${lexicalMethod === "tfidf" ? "TF-IDF" : "BM25"} / Lexical Index`} description={lexicalMethod === "tfidf" ? "Vetores TF-IDF e similaridade de cosseno sobre o texto completo." : "Índice invertido BM25 de frequências e comprimentos do documento completo."} icon={Sparkles} color="text-violet-300" steps={lexicalMethod === "tfidf" ? ["Documento", "Texto", "Vetorização TF-IDF", "Índice esparso"] : bm25Steps} />
         <PipelineCard title="Embeddings / Semantic Index" description="Vetores semânticos persistidos e consultados por similaridade." icon={Sparkles} color="text-emerald-300" steps={embeddingSteps} />
       </div>
 
@@ -97,11 +100,20 @@ export function IndexingPage() {
               </select>
             </label>
             <label className="block text-sm font-medium">Base a reindexar
-              <select value={selectedCorpusId} onChange={(event) => { const corpusId = event.target.value; setSelectedCorpusId(corpusId); const corpus = corpora.find((item) => item.id === corpusId); if (corpus) setGroupingThreshold(corpus.grouping_threshold); }} disabled={running || allCorpora || !corpora.length} className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm">
+              <select value={selectedCorpusId} onChange={(event) => { const corpusId = event.target.value; setSelectedCorpusId(corpusId); const corpus = corpora.find((item) => item.id === corpusId); if (corpus) { setGroupingThreshold(corpus.grouping_threshold); setLexicalMethod(corpus.lexical_method || "bm25"); } }} disabled={running || allCorpora || !corpora.length} className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm">
                 {!corpora.length && <option>Carregando bases…</option>}
                 {corpora.map((corpus) => <option key={corpus.id} value={corpus.id}>{corpus.active ? "● " : "○ "}{corpus.title} · {corpus.documents.toLocaleString("pt-BR")} documentos · {corpus.grouping_threshold.toFixed(0)}%</option>)}
               </select>
             </label>
+          </div>
+          <div className="mt-4 grid gap-3 lg:grid-cols-2">
+            <label className="block text-sm font-medium">Método de indexação lexical
+              <select value={lexicalMethod} onChange={(event) => setLexicalMethod(event.target.value as "bm25" | "tfidf")} disabled={running} className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm">
+                <option value="bm25">BM25 Okapi</option>
+                <option value="tfidf">TF-IDF (cosseno)</option>
+              </select>
+            </label>
+            <div className="rounded-lg border border-border bg-background/35 px-3 py-2 text-xs leading-5 text-muted-foreground">Esta escolha será aplicada junto com o modelo NER e a similaridade ao clicar em “Aplicar e reindexar”.</div>
           </div>
           <div className="mt-4 rounded-xl border border-border bg-background/45 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-medium">Similaridade para agrupar entidades</p><p className="mt-1 text-xs leading-5 text-muted-foreground">Variantes do mesmo tipo são unificadas quando atingem este valor. O limiar é salvo no corpus e registrado nos relatórios do experimento.</p></div><span className="font-mono text-lg text-cyan-300">{groupingThreshold.toFixed(1)}%</span></div>
@@ -114,10 +126,10 @@ export function IndexingPage() {
 
       <Card className="mt-5">
         <CardContent className="p-6">
-          <div className="mb-5 flex items-center justify-between"><div><h2 className="font-semibold">Ações de indexação</h2><p className="mt-1 text-sm text-muted-foreground">O upload executa OCR + NER + BM25 e tenta reconstruir embeddings automaticamente.</p></div><Badge variant="success">Backend conectado</Badge></div>
+          <div className="mb-5 flex items-center justify-between"><div><h2 className="font-semibold">Ações de indexação</h2><p className="mt-1 text-sm text-muted-foreground">O upload executa OCR + NER + índice lexical escolhido e tenta reconstruir embeddings automaticamente.</p></div><Badge variant="success">Backend conectado</Badge></div>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-            <ActionCard title="Indexar NER" description="Escolha o modelo e reextraia entidades da base persistida." icon={Network} onClick={rebuildNERIndex} loading={running} />
-            <ActionCard title="Indexar BM25" description="Reconstrua o índice lexical completo do corpus atual." icon={Database} onClick={rebuild} loading={running} />
+            <ActionCard title="Indexar NER + lexical" description="Aplique o modelo, a similaridade e o método BM25/TF-IDF selecionados." icon={Network} onClick={rebuildNERIndex} loading={running} />
+            <ActionCard title={`Indexar ${lexicalMethod === "tfidf" ? "TF-IDF" : "BM25"}`} description="Reconstrua o índice lexical do corpus e selecione esse método para as buscas." icon={Database} onClick={rebuild} loading={running} />
             <ActionCard title="Indexar embeddings" description="Reconstrua o índice semântico do corpus atual." icon={Sparkles} onClick={rebuildEmbeddingsIndex} loading={running} />
             <ActionCard title="Indexar tudo" description="Envie documentos e execute os índices independentes." icon={FileText} href="/documents" />
           </div>
