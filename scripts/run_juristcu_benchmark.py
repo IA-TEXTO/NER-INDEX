@@ -77,7 +77,7 @@ def _ner_search(db, query: str, top_k: int, corpus_id: str) -> tuple[list[dict[s
         db,
         query_entities,
         query_text=query,
-        min_similarity=0.90,
+        min_similarity=0.85,
         corpus_id=corpus_id,
     )
     return result["documents"][:top_k], error
@@ -113,9 +113,9 @@ def run_benchmark(source_dir: Path, output_dir: Path, *, top_k: int = 10) -> dic
         if metadata_path.exists()
         else {}
     )
-    candidate_ids = set(import_metadata.get("ner_document_ids") or [])
-    if not candidate_ids:
-        candidate_ids = {
+    source_candidate_ids = set(import_metadata.get("ner_document_ids") or [])
+    if not source_candidate_ids:
+        source_candidate_ids = {
             document_id
             for query_rels in qrels.values()
             for document_id in query_rels
@@ -148,6 +148,26 @@ def run_benchmark(source_dir: Path, output_dir: Path, *, top_k: int = 10) -> dic
         import_metadata["lexical_method"] = "BM25 Okapi (k1=1.5, b=0.75; unigramas + bigramas)"
         ner_mentions = db.scalar(select(EntityMention.id).join(Document).where(Document.corpus_id == corpus_id).limit(1)) is not None
         corpus_size = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == corpus_id)) or 0)
+        # The common pool must reflect the NER index actually evaluated. A
+        # reindex can change coverage, so stale IDs from an earlier importer
+        # would otherwise make Precision@K non-reproducible.
+        candidate_ids = set(str(value) for value in db.execute(
+            select(Document.external_id)
+            .join(EntityMention, EntityMention.document_id == Document.id)
+            .where(Document.corpus_id == corpus_id)
+            .distinct()
+        ).scalars()) or source_candidate_ids
+        import_metadata.update({
+            "corpus_id": corpus_id,
+            "candidate_documents": len(candidate_ids),
+            "ner_document_ids": sorted(candidate_ids),
+            "ner_entities": int(db.scalar(select(func.count()).select_from(Entity).where(Entity.corpus_id == corpus_id)) or 0),
+            "ner_mentions": int(db.scalar(select(func.count()).select_from(EntityMention).join(Document).where(Document.corpus_id == corpus_id)) or 0),
+            "ner_documents_processed": corpus_size,
+            "ner_documents_failed": 0,
+            "ner_grouping_threshold": corpus_service.ner_grouping_threshold(db, corpus_id),
+            "ner_wordpiece_reconstruction": True,
+        })
         for query_id, query in queries.items():
             graded_qrels = qrels.get(query_id, {})
             pool_qrels = restrict_qrels_to_pool(graded_qrels, candidate_ids)
@@ -221,6 +241,11 @@ def run_benchmark(source_dir: Path, output_dir: Path, *, top_k: int = 10) -> dic
                         method_metrics[method][str(k)][metric] / count, 6
                     )
 
+        # The services lazy-load their persisted metadata. Read status after
+        # the query loop so the archived report records the real index shape.
+        import_metadata["bm25"] = bm25_service.status()
+        import_metadata["embeddings"] = embedding_service.status()
+
         report = {
             "benchmark": import_metadata.get("dataset", source_dir.name),
             "dataset_id": import_metadata.get("dataset", source_dir.name),
@@ -251,7 +276,7 @@ def run_benchmark(source_dir: Path, output_dir: Path, *, top_k: int = 10) -> dic
                 "name": "EntityIndexScore",
                 "formula": "sum(similarity_score * tf * idf) / query_entity_count",
                 "idf_formula": "log(total_documents / document_frequency)",
-                "min_similarity": 0.90,
+                "min_similarity": 0.85,
                 "label_policy": "Strict same-label matching when the query NER supplies a label.",
                 "uses_ner_confidence": False,
                 "hybrid_score_scale": "EntityScore / (1 + EntityScore), a monotonic saturation that never assigns 1.0 to a finite score.",

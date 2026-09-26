@@ -35,7 +35,7 @@ class CombinedSearchRequest(BaseModel):
         description="Score mínimo do BM25",
     )
     ner_threshold: float = Field(
-        90.0,
+        85.0,
         ge=0.0,
         le=100.0,
         description="Threshold do fuzzy matching NER",
@@ -44,6 +44,24 @@ class CombinedSearchRequest(BaseModel):
     ner_weight: float = Field(0.4, ge=0.0, le=1.0)
     corpus_id: str | None = None
     candidate_document_ids: list[str] | None = Field(default=None, max_length=10000)
+
+
+def _restrict_ner_candidates(
+    results: list[dict], candidate_document_ids: set[str] | None
+) -> list[dict]:
+    """Apply the experimental common pool before score fusion.
+
+    BM25 was already filtered before this route. Applying the same pool to NER
+    prevents out-of-protocol entity results from occupying hybrid top-K ranks
+    and then being discarded later by the frontend evaluator.
+    """
+
+    if candidate_document_ids is None:
+        return results
+    filtered = [item for item in results if str(item.get("id")) in candidate_document_ids]
+    for rank, item in enumerate(filtered, start=1):
+        item["rank"] = rank
+    return filtered
 
 
 def _search_bm25_in_new_session(
@@ -100,7 +118,8 @@ async def search_combined(
         set(request.candidate_document_ids) if request.candidate_document_ids else None,
     )
     ner_response, bm25_results = await asyncio.gather(ner_task, bm25_task)
-    ner_results = ner_response["documentos"]
+    candidate_document_ids = set(request.candidate_document_ids) if request.candidate_document_ids else None
+    ner_results = _restrict_ner_candidates(ner_response["documentos"], candidate_document_ids)
 
     if request.mode == "separate":
         return {

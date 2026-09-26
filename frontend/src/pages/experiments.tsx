@@ -24,6 +24,7 @@ import {
   reindexExperimentCorpus,
   listArchivedExperimentRuns,
   runExperiment,
+  saveExperimentRun,
   type ArchivedExperimentRun,
   type ExperimentExecutionConfig,
   type ExperimentMethod,
@@ -33,18 +34,20 @@ import type { ExperimentResult } from "../types";
 
 const METHODS: ExperimentMethod[] = ["ner", "bm25", "hybrid", "embeddings"];
 const LABELS: Record<ExperimentMethod, string> = { ner: "NER", bm25: "BM25", hybrid: "Hybrid", embeddings: "Embeddings" };
+const EVALUATION_KS = [1, 3, 5, 10] as const;
 
 interface Judgment { query: string; relevant: Set<string> }
-interface MetricRow { method: ExperimentMethod; retrieved: number; precision: number; recall: number; f1: number; ndcg: number }
-interface SweepRow { nerWeight: number; bm25Weight: number; precision: number; recall: number; f1: number; ndcg: number }
+interface MetricRow { method: ExperimentMethod; retrieved: number; precision: number; recall: number; f1: number; ndcg: number; pAtK: Record<number, number>; meanPAtK: number }
+interface SweepRow { nerWeight: number; bm25Weight: number; precision: number; recall: number; f1: number; ndcg: number; pAtK: Record<number, number>; meanPAtK: number }
 
 const initialConfig: ExperimentExecutionConfig = {
   name: "Comparação BertIndex", queries: [], methods: [...METHODS], topK: 10,
-  nerWeight: 0.5, bm25Weight: 0.5, minScore: 0, nerThreshold: 90,
+  nerWeight: 0.5, bm25Weight: 0.5, minScore: 0, nerThreshold: 85,
 };
 
 function normalized(value: string) { return value.trim().toLocaleLowerCase(); }
 function queriesOf(values: string[]) { return values.map((value) => value.trim()).filter(Boolean); }
+function roundSix(value: number) { return Number(value.toFixed(6)); }
 
 function candidatePoolOf(run?: ArchivedExperimentRun) {
   const values = run?.metadata?.ner_document_ids;
@@ -70,7 +73,9 @@ function metricsFor(rows: ExperimentResult[], relevant: Set<string> | undefined,
   const ranked = [...rows].sort((left, right) => (left.rank || 0) - (right.rank || 0)).slice(0, k);
   if (!relevant) return { precision: 0, recall: 0, f1: 0, ndcg: 0 };
   const hits = ranked.filter((row) => relevant.has(row.documentId)).length;
-  const precision = hits / k;
+  // Keep the same six-decimal per-query precision used by the backend
+  // evaluator before its macro averages are calculated.
+  const precision = roundSix(hits / k);
   const recall = relevant.size ? hits / relevant.size : 0;
   const f1 = precision + recall ? (2 * precision * recall) / (precision + recall) : 0;
   const dcg = ranked.reduce((sum, row, index) => sum + (relevant.has(row.documentId) ? 1 / Math.log2(index + 2) : 0), 0);
@@ -79,28 +84,76 @@ function metricsFor(rows: ExperimentResult[], relevant: Set<string> | undefined,
   return { precision, recall, f1, ndcg: idcg ? dcg / idcg : 0 };
 }
 
+function pAtKSummary(
+  rows: ExperimentResult[],
+  method: ExperimentMethod,
+  queries: string[],
+  judgments: Judgment[],
+) {
+  const evaluableQueries = queries.filter((query) => judgments.some((item) => item.query === normalized(query)));
+  const rawPAtK = Object.fromEntries(EVALUATION_KS.map((k) => [
+    k,
+    evaluableQueries.length
+      ? evaluableQueries.reduce((sum, query) => sum + metricsFor(
+        rows.filter((row) => row.method === method && row.query === query),
+        judgments.find((item) => item.query === normalized(query))?.relevant,
+        k,
+      ).precision, 0) / evaluableQueries.length
+      : 0,
+  ])) as Record<number, number>;
+  return {
+    pAtK: Object.fromEntries(EVALUATION_KS.map((k) => [k, roundSix(rawPAtK[k])])) as Record<number, number>,
+    meanPAtK: roundSix(EVALUATION_KS.reduce((sum, k) => sum + rawPAtK[k], 0) / EVALUATION_KS.length),
+  };
+}
+
 function summarize(results: ExperimentResult[], methods: ExperimentMethod[], queries: string[], judgments: Judgment[], topK: number): MetricRow[] {
   return methods.map((method) => {
     const methodRows = results.filter((row) => row.method === method);
-    const values = queries.map((query) => metricsFor(methodRows.filter((row) => row.query === query), judgments.find((item) => item.query === normalized(query))?.relevant, topK));
+    const evaluableQueries = queries.filter((query) => judgments.some((item) => item.query === normalized(query)));
+    const values = evaluableQueries.map((query) => metricsFor(methodRows.filter((row) => row.query === query), judgments.find((item) => item.query === normalized(query))?.relevant, topK));
     const average = (key: keyof typeof values[number]) => values.length ? values.reduce((sum, value) => sum + value[key], 0) / values.length : 0;
-    return { method, retrieved: methodRows.length, precision: average("precision"), recall: average("recall"), f1: average("f1"), ndcg: average("ndcg") };
+    const pAtK = pAtKSummary(results, method, queries, judgments);
+    return { method, retrieved: methodRows.length, precision: average("precision"), recall: average("recall"), f1: average("f1"), ndcg: average("ndcg"), ...pAtK };
   });
 }
 
 function sweepMetrics(results: ExperimentResult[], queries: string[], judgments: Judgment[], topK: number): Omit<SweepRow, "nerWeight" | "bm25Weight"> {
-  const values = queries.map((query) => metricsFor(results.filter((row) => row.method === "hybrid" && row.query === query), judgments.find((item) => item.query === normalized(query))?.relevant, topK));
+  const evaluableQueries = queries.filter((query) => judgments.some((item) => item.query === normalized(query)));
+  const values = evaluableQueries.map((query) => metricsFor(results.filter((row) => row.method === "hybrid" && row.query === query), judgments.find((item) => item.query === normalized(query))?.relevant, topK));
   const average = (key: keyof typeof values[number]) => values.length ? values.reduce((sum, value) => sum + value[key], 0) / values.length : 0;
-  return { precision: average("precision"), recall: average("recall"), f1: average("f1"), ndcg: average("ndcg") };
+  return { precision: average("precision"), recall: average("recall"), f1: average("f1"), ndcg: average("ndcg"), ...pAtKSummary(results, "hybrid", queries, judgments) };
 }
 
 function csvCell(value: unknown) { return `"${String(value ?? "").replaceAll('"', '""')}"`; }
 
 function archivedSweepRows(run?: ArchivedExperimentRun): SweepRow[] {
-  const k = String(run?.top_k || 10);
   return (run?.sweep?.weights || []).map((row) => {
-    const metrics = row.metrics?.[k] || {};
-    return { nerWeight: Number(row.ner_weight || 0), bm25Weight: Number(row.bm25_weight || 0), precision: Number(metrics.precision_at_k || 0), recall: Number(metrics.recall_at_k || 0), f1: Number(metrics.f1_at_k || 0), ndcg: Number(metrics.ndcg_at_k || 0) };
+    const pAtK = Object.fromEntries(EVALUATION_KS.map((k) => [k, Number(row.pAtK?.[String(k)] ?? row.metrics?.[String(k)]?.precision_at_k ?? 0)])) as Record<number, number>;
+    const metrics = row.metrics?.["10"] || {};
+    return { nerWeight: Number(row.nerWeight ?? row.ner_weight ?? 0), bm25Weight: Number(row.bm25Weight ?? row.bm25_weight ?? 0), precision: Number(row.precision ?? metrics.precision_at_k ?? 0), recall: Number(row.recall ?? metrics.recall_at_k ?? 0), f1: Number(row.f1 ?? metrics.f1_at_k ?? 0), ndcg: Number(row.ndcg ?? metrics.ndcg_at_k ?? 0), pAtK, meanPAtK: Number(row.meanPAtK ?? EVALUATION_KS.reduce((sum, k) => sum + pAtK[k], 0) / EVALUATION_KS.length) };
+  });
+}
+
+function perQueryMetrics(
+  results: ExperimentResult[], methods: ExperimentMethod[], queries: string[], judgments: Judgment[], topK: number,
+  queriesData: Array<{ query_id: string; text: string }>,
+) {
+  return queries.map((query, index) => {
+    const queryId = queriesData.find((item) => normalized(item.text) === normalized(query))?.query_id || `q${index + 1}`;
+    const row: Record<string, string | number> = { query_id: queryId, text: query };
+    for (const method of methods) {
+      const metric = metricsFor(
+        results.filter((result) => result.method === method && result.query === query),
+        judgments.find((item) => item.query === normalized(query))?.relevant,
+        topK,
+      );
+      row[`${method}_precision_at_${topK}`] = metric.precision;
+      row[`${method}_recall_at_${topK}`] = metric.recall;
+      row[`${method}_f1_at_${topK}`] = metric.f1;
+      row[`${method}_ndcg_at_${topK}`] = metric.ndcg;
+    }
+    return row;
   });
 }
 
@@ -111,11 +164,12 @@ export function ExperimentsPage() {
   const [importedRun, setImportedRun] = useState<ArchivedExperimentRun>();
   const [results, setResults] = useState<ExperimentResult[]>([]);
   const [sweep, setSweep] = useState<SweepRow[]>([]);
-  const [sweepStart, setSweepStart] = useState(0);
-  const [sweepEnd, setSweepEnd] = useState(1);
-  const [sweepStep, setSweepStep] = useState(0.1);
+  const [sweepStart] = useState(0);
+  const [sweepEnd] = useState(1);
+  const [sweepStep] = useState(0.1);
   const [progress, setProgress] = useState(0);
   const [runAt, setRunAt] = useState<string>();
+  const [activeCorpusId, setActiveCorpusId] = useState<string>();
   const [replayReady, setReplayReady] = useState(false);
   const [error, setError] = useState("");
   const runsQuery = useQuery({ queryKey: ["archived-experiment-runs"], queryFn: listArchivedExperimentRuns, staleTime: 30_000 });
@@ -125,6 +179,7 @@ export function ExperimentsPage() {
   const activateCorpusMutation = useMutation({ mutationFn: (corpusId: string) => activateExperimentCorpus(corpusId) });
   const reindexCorpusMutation = useMutation({ mutationFn: (corpusId: string) => reindexExperimentCorpus(corpusId) });
   const runMutation = useMutation({ mutationFn: runExperiment });
+  const saveMutation = useMutation({ mutationFn: saveExperimentRun });
   const queries = queriesOf(config.queries);
   const judgments = useMemo(() => judgmentsOf(importedRun), [importedRun]);
   const summary = useMemo(() => summarize(results, config.methods, queries, judgments, config.topK), [results, config.methods, queries, judgments, config.topK]);
@@ -145,8 +200,9 @@ export function ExperimentsPage() {
 
   function applyImportedRun(run: ArchivedExperimentRun, canExecute = false) {
     setImportedRun(run);
-    setConfig((current) => ({ ...current, name: `Execução — ${run.dataset}`, queries: (run.queries_data || []).map((item) => item.text), topK: run.top_k || 10, minScore: 0, candidateDocumentIds: candidatePoolOf(run) }));
+    setConfig((current) => ({ ...current, name: `Execução — ${run.dataset}`, queries: (run.queries_data || []).map((item) => item.text), methods: [...METHODS], topK: run.top_k || 10, minScore: 0, candidateDocumentIds: candidatePoolOf(run) }));
     setResults([]); setSweep([]); setProgress(0); setRunAt(undefined); setReplayReady(canExecute);
+    setActiveCorpusId(run.corpus_id || (run.id.startsWith("corpus/") ? run.id.slice("corpus/".length) : undefined));
   }
 
   async function viewRun() {
@@ -183,8 +239,9 @@ export function ExperimentsPage() {
           qrels_data: corpus.qrels_data,
         };
         setImportedRun(activated);
-        setConfig((current) => ({ ...current, name: `Execução — ${corpus.dataset}`, queries: corpus.queries_data!.map((item) => item.text), topK: 10, minScore: 0, candidateDocumentIds: candidatePoolOf(activated) }));
+        setConfig((current) => ({ ...current, name: `Execução — ${corpus.dataset}`, queries: corpus.queries_data!.map((item) => item.text), methods: [...METHODS], topK: 10, minScore: 0, candidateDocumentIds: candidatePoolOf(activated) }));
         setResults([]); setSweep([]); setProgress(0); setRunAt(undefined); setReplayReady(true);
+        setActiveCorpusId(corpus.corpus_id);
       } else {
         setReplayReady(false);
         setError("O corpus foi ativado, mas não possui consultas e qrels associados para calcular métricas.");
@@ -236,6 +293,36 @@ export function ExperimentsPage() {
     }
   }
 
+  async function saveRun() {
+    if (!results.length) return;
+    setError("");
+    try {
+      const queriesData = importedRun?.queries_data?.length
+        ? importedRun.queries_data
+        : queries.map((text, index) => ({ query_id: `q${index + 1}`, text }));
+      const saved = await saveMutation.mutateAsync({
+        name: config.name,
+        dataset: importedRun?.dataset || "BertIndex",
+        corpus_id: activeCorpusId,
+        top_k: config.topK,
+        config: { ...config, queries: undefined },
+        summary: summary.map((row) => ({ ...row })),
+        per_query: perQueryMetrics(results, config.methods, queries, judgments, config.topK, queriesData),
+        results: results.map((row) => ({ ...row })),
+        sweep: sweep.map((row) => ({ ...row })),
+        queries_data: queriesData,
+        qrels_data: importedRun?.qrels_data || [],
+        candidate_pool_size: importedRun?.candidate_pool_size || 0,
+        ner_comparable: Boolean(importedRun?.ner_comparable),
+      });
+      setSelectedRunId(saved.id);
+      setImportedRun((current) => current ? { ...current, id: saved.id, report: saved.report } : saved);
+      await runsQuery.refetch();
+    } catch (exception) {
+      setError(exception instanceof Error ? exception.message : "Não foi possível salvar o experimento.");
+    }
+  }
+
   function exportJson() { downloadText("bertindex-experiment.json", JSON.stringify({ config, importedRun, results, summary, sweep, runAt }, null, 2)); }
   function exportCsv() {
     const header = ["dataset", "query", "method", "document_id", "rank", "score", "ner_score", "bm25_score"];
@@ -244,12 +331,12 @@ export function ExperimentsPage() {
   }
 
   return <div className="space-y-5">
-    <PageIntro eyebrow="Information Retrieval Lab" title="Experimentos" description="Importe uma execução real, repita as consultas no mesmo protocolo e compare NER, BM25, Hybrid e embeddings." action={<div className="flex gap-2"><Button size="sm" variant="outline" onClick={exportJson} disabled={!importedRun}><FileJson size={15} />JSON</Button><Button size="sm" variant="outline" onClick={exportCsv} disabled={!results.length}><Download size={15} />CSV</Button></div>} />
+    <PageIntro eyebrow="Information Retrieval Lab" title="Experimentos" description="Importe uma execução real, repita as consultas no mesmo protocolo e compare NER, BM25, Hybrid e embeddings." action={<div className="flex gap-2"><Button size="sm" variant="outline" onClick={exportJson} disabled={!importedRun}><FileJson size={15} />JSON</Button><Button size="sm" variant="outline" onClick={exportCsv} disabled={!results.length}><Download size={15} />CSV</Button><Button size="sm" onClick={saveRun} disabled={!results.length || saveMutation.isPending}>{saveMutation.isPending ? "Salvando…" : "Salvar + relatório"}</Button></div>} />
 
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,.95fr)]">
       <Card><CardContent className="space-y-5 p-5"><SectionTitle icon={<Database size={17} />} title="1. Corpus indexado" description="Catálogo único dos corpora persistidos. Ao ativar, somente índices ausentes são criados." /><div className="flex flex-col gap-2 sm:flex-row"><select className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm" value={selectedStoredCorpusId} onChange={(event) => setSelectedStoredCorpusId(event.target.value)}><option value="">Selecionar corpus indexado…</option>{(storedCorporaQuery.data?.corpora || []).map((corpus: PersistedCorpus) => <option key={corpus.id} value={corpus.id}>{corpus.active ? "● " : "○ "}{corpus.title} · {corpus.documents.toLocaleString("pt-BR")} documentos</option>)}</select><Button onClick={activateStoredCorpus} disabled={!selectedStoredCorpusId || activateCorpusMutation.isPending}>{activateCorpusMutation.isPending ? "Preparando…" : "Usar corpus"}</Button><Button variant="outline" onClick={reindexStoredCorpus} disabled={!selectedStoredCorpusId || reindexCorpusMutation.isPending}>{reindexCorpusMutation.isPending ? "Reindexando…" : "Reindexar"}</Button></div>{storedCorporaQuery.isLoading && <InlineNotice>Carregando corpora persistidos…</InlineNotice>}{storedCorporaQuery.isError && <InlineNotice tone="warning">A API não retornou o catálogo de corpora.</InlineNotice>}<p className="text-xs leading-5 text-muted-foreground">O corpus selecionado traz documentos, consultas, qrels e índices independentes para NER, BM25 e embeddings.</p></CardContent></Card>
       <Card><CardContent className="space-y-5 p-5"><SectionTitle icon={<History size={17} />} title="2. Experimentos salvos" description="Abra métricas e gráficos arquivados sem executar buscas. Importe somente para repetir o protocolo." /><div className="flex flex-col gap-2 sm:flex-row"><select className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm" value={selectedRunId} onChange={(event) => setSelectedRunId(event.target.value)}><option value="">Selecionar experimento salvo…</option>{(runsQuery.data?.runs || []).map((run) => <option key={run.id} value={run.id}>{run.date} {run.time} · {run.dataset}</option>)}</select><Button variant="outline" onClick={viewRun} disabled={!selectedRunId || viewRunMutation.isPending}>{viewRunMutation.isPending ? "Abrindo…" : "Ver gráficos"}</Button><Button onClick={importRun} disabled={!selectedRunId || importMutation.isPending}>{importMutation.isPending ? "Importando…" : "Importar"}</Button></div>{runsQuery.isLoading && <InlineNotice>Carregando experimentos arquivados…</InlineNotice>}{runsQuery.isError && <InlineNotice tone="warning">A API não retornou os experimentos salvos.</InlineNotice>}<p className="text-xs leading-5 text-muted-foreground">“Ver gráficos” apenas lê o resultado persistido. “Importar” ativa o corpus correspondente para permitir uma nova execução.</p></CardContent></Card>
-      <Card><CardContent className="space-y-5 p-5"><SectionTitle icon={<SlidersHorizontal size={17} />} title="Protocolo do run" description="Parâmetros usados na comparação atual." /><Field label="Nome"><Input value={config.name} onChange={(event) => setConfig({ ...config, name: event.target.value })} /></Field><div className="grid gap-3 sm:grid-cols-3"><Field label="Top-K"><Input type="number" min={1} max={1000} value={config.topK} onChange={(event) => setConfig({ ...config, topK: Number(event.target.value) })} /></Field><Field label="Min score"><Input type="number" min={0} max={1} step={0.01} value={config.minScore} onChange={(event) => setConfig({ ...config, minScore: Number(event.target.value) })} /></Field><Field label="NER threshold"><Input type="number" min={0} max={100} value={config.nerThreshold} onChange={(event) => setConfig({ ...config, nerThreshold: Number(event.target.value) })} /></Field></div><div><span className="mb-2 block text-xs font-medium text-muted-foreground">Métodos comparados</span><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{METHODS.map((method) => <button key={method} type="button" onClick={() => toggleMethod(method)} className={`rounded-lg border px-2 py-2 text-xs transition ${config.methods.includes(method) ? "border-primary/60 bg-primary/10 text-indigo-200" : "border-border text-muted-foreground hover:bg-accent"}`}><span className="mr-1.5 inline-flex align-middle">{config.methods.includes(method) ? <Check size={13} /> : "○"}</span>{LABELS[method]}</button>)}</div></div>{config.methods.includes("hybrid") && <div className="rounded-xl border border-border bg-background/40 p-3"><div className="mb-3 flex items-center justify-between"><span className="text-sm font-medium">Pesos do Hybrid</span><Badge variant="purple">{config.nerWeight.toFixed(2)} + {config.bm25Weight.toFixed(2)} = 1.00</Badge></div><label className="block text-xs text-muted-foreground">NER: {config.nerWeight.toFixed(2)}<input className="mt-2 w-full accent-cyan-300" type="range" min={0} max={1} step={0.01} value={config.nerWeight} onChange={(event) => setNerWeight(Number(event.target.value))} /></label><label className="mt-3 block text-xs text-muted-foreground">BM25: {config.bm25Weight.toFixed(2)}<input className="mt-2 w-full accent-violet-400" type="range" min={0} max={1} step={0.01} value={config.bm25Weight} onChange={(event) => setNerWeight(1 - Number(event.target.value))} /></label></div>}</CardContent></Card>
+      <Card><CardContent className="space-y-5 p-5"><SectionTitle icon={<SlidersHorizontal size={17} />} title="Protocolo do run" description="Parâmetros usados na comparação atual." /><Field label="Nome"><Input value={config.name} onChange={(event) => setConfig({ ...config, name: event.target.value })} /></Field><div className="grid gap-3 sm:grid-cols-3"><Field label="Top-K"><Input type="number" min={1} max={1000} value={config.topK} onChange={(event) => setConfig({ ...config, topK: Number(event.target.value) })} /></Field><Field label="Min score"><Input type="number" min={0} max={1} step={0.01} value={config.minScore} onChange={(event) => setConfig({ ...config, minScore: Number(event.target.value) })} /></Field><Field label="NER threshold"><Input type="number" min={0} max={100} value={config.nerThreshold} onChange={(event) => setConfig({ ...config, nerThreshold: Number(event.target.value) })} /></Field></div><div><span className="mb-2 block text-xs font-medium text-muted-foreground">Métodos comparados</span><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{METHODS.map((method) => <button key={method} type="button" onClick={() => toggleMethod(method)} className={`rounded-lg border px-2 py-2 text-xs transition ${config.methods.includes(method) ? "border-primary/60 bg-primary/10 text-indigo-200" : "border-border text-muted-foreground hover:bg-accent"}`}><span className="mr-1.5 inline-flex align-middle">{config.methods.includes(method) ? <Check size={13} /> : "○"}</span>{LABELS[method]}</button>)}</div><p className="mt-2 text-xs text-muted-foreground">Para reproduzir um resultado do sweep completo, deixe somente <strong>Hybrid</strong> marcado e use o mesmo corpus, Top-K 10, min score 0, threshold e pesos da configuração vencedora.</p></div>{config.methods.includes("hybrid") && <div className="rounded-xl border border-border bg-background/40 p-3"><div className="mb-3 flex items-center justify-between"><span className="text-sm font-medium">Pesos do Hybrid</span><Badge variant="purple">{config.nerWeight.toFixed(2)} + {config.bm25Weight.toFixed(2)} = 1.00</Badge></div><label className="block text-xs text-muted-foreground">NER: {config.nerWeight.toFixed(2)}<input className="mt-2 w-full accent-cyan-300" type="range" min={0} max={1} step={0.01} value={config.nerWeight} onChange={(event) => setNerWeight(Number(event.target.value))} /></label><label className="mt-3 block text-xs text-muted-foreground">BM25: {config.bm25Weight.toFixed(2)}<input className="mt-2 w-full accent-violet-400" type="range" min={0} max={1} step={0.01} value={config.bm25Weight} onChange={(event) => setNerWeight(1 - Number(event.target.value))} /></label></div>}</CardContent></Card>
     </div>
 
     <Card><CardContent className="space-y-4 p-5"><SectionTitle icon={<FlaskConical size={17} />} title="Consultas importadas" description="Uma consulta por linha. O conteúdo é preenchido automaticamente pelo benchmark selecionado." /><Textarea className="min-h-36 font-mono text-xs" value={config.queries.join("\n")} onChange={(event) => setConfig({ ...config, queries: event.target.value.split("\n") })} placeholder="Importe uma execução para carregar as consultas." /><div className="flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-muted-foreground">{queries.length} consultas prontas · {judgments.length} consultas anotadas</span><div className="flex gap-2"><Button variant="outline" onClick={executeSweep} disabled={runMutation.isPending || !replayReady || !queries.length}><TrendingUp size={15} />{progress ? `Sweep ${progress}%` : "Sweep de pesos"}</Button><Button onClick={execute} disabled={runMutation.isPending || !replayReady || !queries.length}>{runMutation.isPending ? "Executando…" : "Executar comparação"}<Play size={15} /></Button></div></div>{error && <InlineNotice tone="warning">{error}</InlineNotice>}</CardContent></Card>
@@ -259,6 +346,7 @@ export function ExperimentsPage() {
     <ComparisonTable rows={summary} topK={config.topK} />
     <Charts summary={summary} sweep={effectiveSweep} archivedRun={importedRun} results={results} queries={queries} judgments={judgments} topK={config.topK} />
     <SweepTable rows={effectiveSweep} archived={!sweep.length && Boolean(importedRun)} />
+    {importedRun?.report && <Card><CardContent className="p-5"><SectionTitle icon={<FileJson size={17} />} title="Relatório arquivado" description="Markdown produzido junto aos resultados e disponível na pasta de relatórios da execução." /><pre className="mt-5 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-background/50 p-4 text-xs leading-5 text-muted-foreground">{importedRun.report}</pre></CardContent></Card>}
   </div>;
 }
 
@@ -274,7 +362,7 @@ function storedMetric(run: ArchivedExperimentRun, method: string, k: string, key
 }
 
 function ComparisonTable({ rows, topK }: { rows: MetricRow[]; topK: number }) {
-  return <Card><CardContent className="p-5"><div className="mb-4 flex items-center gap-2"><Table2 size={17} className="text-indigo-300" /><div><h2 className="font-semibold">Comparação recalculada</h2><p className="text-xs text-muted-foreground">Métricas calculadas após executar as consultas importadas.</p></div></div>{rows.some((row) => row.retrieved) ? <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="border-b border-border text-xs text-muted-foreground"><tr><th className="px-3 py-3">Método</th><th className="px-3 py-3">Docs</th><th className="px-3 py-3">P@{topK}</th><th className="px-3 py-3">Recall@{topK}</th><th className="px-3 py-3">F1@{topK}</th><th className="px-3 py-3">nDCG@{topK}</th></tr></thead><tbody>{rows.map((row) => <tr key={row.method} className="border-b border-border/60"><td className="px-3 py-3 font-medium">{LABELS[row.method]}</td><td className="px-3 py-3 text-muted-foreground">{row.retrieved}</td><td className="px-3 py-3 font-mono">{row.precision.toFixed(4)}</td><td className="px-3 py-3 font-mono">{row.recall.toFixed(4)}</td><td className="px-3 py-3 font-mono">{row.f1.toFixed(4)}</td><td className="px-3 py-3 font-mono">{row.ndcg.toFixed(4)}</td></tr>)}</tbody></table></div> : <InlineNotice>Execute a comparação para preencher as métricas recalculadas.</InlineNotice>}</CardContent></Card>;
+  return <Card><CardContent className="p-5"><div className="mb-4 flex items-center gap-2"><Table2 size={17} className="text-indigo-300" /><div><h2 className="font-semibold">Validação Hybrid recalculada</h2><p className="text-xs text-muted-foreground">O mesmo protocolo do sweep: corpus inteiro, Top-K 10 e média de P@K.</p></div></div>{rows.some((row) => row.retrieved) ? <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="border-b border-border text-xs text-muted-foreground"><tr><th className="px-3 py-3">Método</th><th className="px-3 py-3">Docs</th>{EVALUATION_KS.map((k) => <th key={k} className="px-3 py-3">P@{k}</th>)}<th className="px-3 py-3">Média P@K</th><th className="px-3 py-3">Recall@{topK}</th><th className="px-3 py-3">F1@{topK}</th><th className="px-3 py-3">nDCG@{topK}</th></tr></thead><tbody>{rows.map((row) => <tr key={row.method} className="border-b border-border/60"><td className="px-3 py-3 font-medium">{LABELS[row.method]}</td><td className="px-3 py-3 text-muted-foreground">{row.retrieved}</td>{EVALUATION_KS.map((k) => <td key={k} className="px-3 py-3 font-mono">{row.pAtK[k].toFixed(4)}</td>)}<td className="px-3 py-3 font-mono text-cyan-300">{row.meanPAtK.toFixed(4)}</td><td className="px-3 py-3 font-mono">{row.recall.toFixed(4)}</td><td className="px-3 py-3 font-mono">{row.f1.toFixed(4)}</td><td className="px-3 py-3 font-mono">{row.ndcg.toFixed(4)}</td></tr>)}</tbody></table></div> : <InlineNotice>Execute a comparação para preencher as métricas recalculadas.</InlineNotice>}</CardContent></Card>;
 }
 
 function Charts({ summary, sweep, archivedRun, results, queries, judgments, topK }: { summary: MetricRow[]; sweep: SweepRow[]; archivedRun?: ArchivedExperimentRun; results: ExperimentResult[]; queries: string[]; judgments: Judgment[]; topK: number }) {
@@ -304,13 +392,7 @@ function Charts({ summary, sweep, archivedRun, results, queries, judgments, topK
     k: `@${k}`,
     ...Object.fromEntries(METHODS.map((method) => {
       if (hasRecalculated) {
-        const values = queries.map((query) => metricsFor(
-          results.filter((row) => row.method === method && row.query === query),
-          judgments.find((item) => item.query === normalized(query))?.relevant,
-          k,
-        ).precision);
-        const precision = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
-        return [LABELS[method], precision];
+        return [LABELS[method], pAtKSummary(results, method, queries, judgments).pAtK[k]];
       }
       return [LABELS[method], Number(archivedRun?.metrics?.[method]?.[String(k)]?.precision_at_k || 0)];
     })),
@@ -360,6 +442,7 @@ function SweepTable({ rows, archived }: { rows: SweepRow[]; archived: boolean })
 }
 
 function average(rows: MetricRow[], key: keyof Pick<MetricRow, "precision" | "recall" | "f1" | "ndcg">) { return rows.length ? rows.reduce((sum, row) => sum + row[key], 0) / rows.length : 0; }
+
 function SectionTitle({ icon, title, description }: { icon: React.ReactNode; title: string; description: string }) { return <div className="flex items-start gap-3"><div className="rounded-lg bg-indigo-400/10 p-2 text-indigo-300">{icon}</div><div><h2 className="font-semibold">{title}</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p></div></div>; }
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="block"><span className="mb-1.5 block text-xs font-medium text-muted-foreground">{label}</span>{children}</label>; }
 function Stat({ label, value, detail }: { label: string; value: string; detail?: string }) { return <div className="rounded-xl border border-border bg-background/35 p-3"><div className="text-[11px] text-muted-foreground">{label}</div><div className="mt-1 truncate text-lg font-semibold" title={value}>{value}</div>{detail && <div className="mt-1 truncate text-[11px] text-muted-foreground" title={detail}>{detail}</div>}</div>; }

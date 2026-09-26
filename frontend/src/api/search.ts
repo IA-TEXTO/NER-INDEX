@@ -112,7 +112,7 @@ function mapBM25Result(result: RawBM25Response["results"][number]): SearchResult
   };
 }
 
-export async function searchNER(query: string, topK = 10, threshold = 90) {
+export async function searchNER(query: string, topK = 10, threshold = 85) {
   const params = new URLSearchParams({
     query,
     threshold: String(threshold),
@@ -190,7 +190,7 @@ export async function searchHybrid(
   nerWeight = 0.5,
   bm25Weight = 0.5,
   minScore = 0.05,
-  nerThreshold = 90,
+  nerThreshold = 85,
   candidateDocumentIds?: string[],
 ) {
   const response = await apiRequest<RawCombinedResponse>("/api/search/combined", {
@@ -242,7 +242,7 @@ export async function searchHybrid(
 export async function searchSeparate(
   query: string,
   topK = 10,
-  nerThreshold = 90,
+  nerThreshold = 85,
   minScore = 0.05,
 ) {
   return apiRequest<SeparateSearchResponse>("/api/search/combined", {

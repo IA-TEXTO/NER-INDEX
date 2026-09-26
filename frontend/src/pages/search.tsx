@@ -30,7 +30,7 @@ export function SearchPage() {
     bm25Weight: 0.5,
     topK: 10,
     minScore: 0,
-    nerThreshold: 90,
+    nerThreshold: 85,
   });
   const inputRef = useRef<HTMLInputElement>(null);
   const search = useSearch();
@@ -140,9 +140,10 @@ export function SearchPage() {
 
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold"><Filter size={15} className="text-muted-foreground" />Parâmetros</div>
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
               <label className="flex items-center gap-2">Top-K <input type="number" min={1} max={100} value={config.topK} onChange={(event) => setConfig((current) => ({ ...current, topK: Number(event.target.value) || 1 }))} className="h-8 w-16 rounded-md border border-border bg-surface px-2 text-center text-foreground" /></label>
-              <label className="hidden items-center gap-2 md:flex">Min score <input type="number" min={0} max={1} step={0.01} value={config.minScore} onChange={(event) => setConfig((current) => ({ ...current, minScore: Number(event.target.value) }))} className="h-8 w-16 rounded-md border border-border bg-surface px-2 text-center text-foreground" /></label>
+              <label className="flex items-center gap-2">Threshold NER <input type="number" min={0} max={100} step={1} value={config.nerThreshold} onChange={(event) => setConfig((current) => ({ ...current, nerThreshold: Math.max(0, Math.min(100, Number(event.target.value) || 0)) }))} className="h-8 w-16 rounded-md border border-border bg-surface px-2 text-center text-foreground" /></label>
+              <label className="flex items-center gap-2">Min score <input type="number" min={0} max={1} step={0.01} value={config.minScore} onChange={(event) => setConfig((current) => ({ ...current, minScore: Number(event.target.value) }))} className="h-8 w-16 rounded-md border border-border bg-surface px-2 text-center text-foreground" /></label>
             </div>
           </div>
 

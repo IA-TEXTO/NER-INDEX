@@ -21,7 +21,7 @@ Documento
 Upload FastAPI
    │
    ▼
-OCR PaddleOCR
+OCR remoto dedicado
    │
    ▼
 documents.content  (texto contínuo do documento)
@@ -60,7 +60,7 @@ O frontend permite executar várias consultas, comparar os métodos simultaneame
 
 - Python, FastAPI e Uvicorn;
 - PostgreSQL, SQLAlchemy e psycopg;
-- PaddleOCR com GPU;
+- serviço OCR remoto com GPU (`OCR_API_URL`);
 - RapidFuzz;
 - Docker e Docker Compose.
 
@@ -116,10 +116,13 @@ Para executar a configuração completa:
 - Docker;
 - Docker Compose v2;
 - NVIDIA Container Toolkit;
-- GPU compatível com a imagem PaddlePaddle usada pelo backend;
-- acesso à API de NER configurada em `NER_API_URL`.
+- GPU NVIDIA compatível com CUDA para o NER local;
+- acesso ao serviço OCR configurado em `OCR_API_URL`;
+- acesso à internet no primeiro uso para baixar os pesos do NER local.
 
-O serviço `api` usa `gpus: all` no Compose porque o OCR atual utiliza PaddleOCR com GPU. Se a execução for adaptada para CPU, o serviço e a imagem PaddlePaddle precisam ser ajustados de acordo com o ambiente.
+O serviço `api` usa `gpus: all` porque o NER padrão usa PyTorch CUDA. O OCR é
+executado pelo serviço dedicado configurado em `OCR_API_URL`, o que evita que
+Paddle e PyTorch carreguem bibliotecas CUDA incompatíveis no mesmo processo.
 
 ## Configuração
 
@@ -138,7 +141,13 @@ Variáveis disponíveis:
 | `POSTGRES_PASSWORD` | Senha local do banco |
 | `POSTGRES_HOST` | Host do PostgreSQL no Compose, normalmente `postgres` |
 | `POSTGRES_PORT` | Porta interna do PostgreSQL, normalmente `5432` |
-| `NER_API_URL` | URL do serviço/API que extrai entidades |
+| `OCR_PROVIDER` | Provedor de OCR; use `remote-api` |
+| `OCR_API_URL` | Endpoint do OCR dedicado, com rota `POST /ocr/pdf` |
+| `OCR_TIMEOUT_SECONDS` | Tempo máximo do OCR remoto por arquivo, padrão `180` |
+| `NER_PROVIDER` | NER padrão: `bertimbau-lenerbr` (GPU) ou `remote-api` |
+| `NER_MODEL_NAME` | Repositório Hugging Face usado pelo BERTimbau LeNER-Br |
+| `NER_DEVICE` | Dispositivo do NER; use `cuda` para a GPU NVIDIA |
+| `NER_API_URL` | URL opcional da API usada somente por `remote-api` |
 | `CORS_ORIGINS` | Origens permitidas para desenvolvimento local |
 | `BM25_INDEX_DIR` | Diretório opcional do índice BM25; padrão `/app/data/bm25` |
 
@@ -239,6 +248,31 @@ colunas adicionadas à tabela NER `documents`.
 
 ## Índice NER
 
+### Modelo e reindexação
+
+O padrão é `pierreguillou/ner-bert-base-cased-pt-lenerbr`: BERTimbau base
+especializado no corpus jurídico brasileiro LeNER-Br. Ele reconhece
+`PESSOA`, `ORGANIZACAO`, `LOCAL`, `TEMPO`, `LEGISLACAO` e `JURISPRUDENCIA` e
+roda localmente na GPU. Os pesos são baixados e mantidos no cache do container
+no primeiro uso.
+
+Na página **Indexação**, selecione o NER, escolha a **base a reindexar** e
+clique em **Aplicar e reindexar**.
+A troca é persistida no metadado de cada corpus apenas depois de uma extração
+bem-sucedida; consultas futuras usam automaticamente o mesmo modelo. A opção
+**Reindexar todas as bases persistidas** reaplica o modelo a cada corpus. A
+reindexação altera apenas `entities` e `entity_mentions`: BM25 e embeddings
+continuam válidos porque o texto OCR em `documents.content` não muda.
+
+Também é possível automatizar a operação pela API:
+
+```bash
+curl http://localhost:8008/api/documents/ner/models
+curl -X POST http://localhost:8008/api/documents/ner/reindex \
+  -H 'Content-Type: application/json' \
+  -d '{"provider":"bertimbau-lenerbr","all_corpora":true}'
+```
+
 O índice NER mantém as estruturas existentes:
 
 ### `documents`
@@ -281,11 +315,10 @@ EntityScore = soma(entity_weight) / quantidade_de_entidades_da_consulta
 `TF` é a quantidade de menções da entidade no documento e a frequência de
 documento do IDF é calculada com documentos distintos. A API retorna o
 `entity_score` bruto, `entity_score_explanation` com similaridade, TF, IDF e
-peso de cada entidade, além de `score` entre 0 e 1. Este último é o score bruto
-transformado em `entity_score / (1 + entity_score)` para permitir a combinação
-ponderada com BM25. Essa transformação é monotônica, preserva a ordem e não
-força o melhor resultado da consulta a `1.0`. Cada explicação deixa explícito
-que `uses_ner_confidence` é `false`.
+peso de cada entidade. O campo `score` é transformado em
+`entity_score / (1 + entity_score)` para combinar com BM25 sem que o score NER
+ultrapasse 1; o valor bruto continua disponível para auditoria. Cada explicação
+deixa explícito que `uses_ner_confidence` é `false`.
 
 ## Índice BM25
 
@@ -397,7 +430,7 @@ alterar a interpretação do Hybrid.
 ```bash
 curl --get http://localhost:8008/api/search/text \
   --data-urlencode 'query=João Neiva' \
-  --data-urlencode 'threshold=90'
+  --data-urlencode 'threshold=85'
 ```
 
 O resultado preserva entidades identificadas, matches, `entity_score` bruto,
@@ -439,7 +472,7 @@ curl -X POST http://localhost:8008/api/search/combined \
     "mode": "hybrid",
     "top_k": 10,
     "min_score": 0.05,
-    "ner_threshold": 90,
+    "ner_threshold": 85,
     "ner_weight": 0.4,
     "bm25_weight": 0.6
   }'
@@ -500,6 +533,41 @@ Na página **Experimentos**, é possível:
 - executar varredura de pesos;
 - exportar CSV e JSON;
 - registrar os parâmetros do experimento.
+
+O threshold NER de busca padrão é **85**. Em **Indexação**, o campo
+**Similaridade para agrupar entidades** permite definir, para cada corpus, o
+limiar entre 50% e 100% usado na consolidação canônica durante a reindexação.
+Esse valor é persistido com o corpus; para que a mudança tenha efeito, execute
+**Reindexar NER** na base selecionada. O limiar de agrupamento e o threshold da
+consulta são preservados separadamente nos relatórios de experimento.
+
+Após executar uma comparação, use **Salvar + relatório**. O sistema arquiva a
+execução em `experiments/runs/AAAA-MM-DD/HH-MM-SS/<nome>/` e gera o relatório
+correspondente em `reports/AAAA-MM-DD/HH-MM-SS/<nome>/relatorio.md`. A pasta
+contém configuração, métricas agregadas e por consulta, rankings, consultas,
+qrels e resultados do sweep. Em **Experimentos salvos**, **Ver gráficos** abre
+as métricas arquivadas sem repetir as buscas; **Importar** reativa o corpus
+associado para uma nova execução.
+
+O sweep completo seleciona a configuração pela **média de P@1, P@3, P@5 e
+P@10**, usando os qrels associados ao corpus selecionado. A indexação e a
+extração de entidades das consultas usam
+sempre o modelo local **BERTimbau LeNER-Br** (`bertimbau-lenerbr`),
+independentemente do provedor NER configurado anteriormente no corpus.
+Ele cruza threshold de busca entre **50% e 100%**, similaridade na indexação
+entre **60% e 100%**, e peso NER entre **10% e 50%** (BM25 recebe o complemento),
+sempre em passos de 10. O runner reindexa o NER a cada limiar e produz
+`full_parameter_sweep.json` e `.csv` com **150** configurações:
+
+```bash
+python3 -m scripts.run_full_parameter_sweep \
+  --source-dir data/benchmarks/quati_entity \
+  --output-dir experiments/full-parameter-sweep
+```
+
+Ao terminar, o corpus é reindexado automaticamente com a configuração
+vencedora, para que a busca normal reproduza o ranking que originou a média
+de P@K.
 
 Informe uma consulta por linha:
 
@@ -697,7 +765,7 @@ docker compose up -d frontend
 
 ### API ainda está iniciando
 
-O PaddleOCR pode baixar e carregar modelos na primeira inicialização:
+O modelo NER local é baixado e carregado no primeiro uso:
 
 ```bash
 docker compose logs -f api
@@ -716,8 +784,9 @@ docker compose up -d --build
 - os julgamentos de relevância são informados manualmente no frontend;
 - a reconstrução do BM25 é completa após alterações no corpus;
 - a estratégia Hybrid é uma fusão linear explicável, não um modelo de embeddings;
-- a qualidade do NER depende da API configurada em `NER_API_URL`;
-- o serviço OCR atual foi configurado para GPU.
+- o modelo BERTimbau LeNER-Br é especializado em texto jurídico brasileiro;
+- o OCR remoto recebe PDFs; imagens suportadas são convertidas localmente para
+  PDF antes do envio, sem alterar o texto contínuo armazenado no corpus.
 
 ## Próximos experimentos
 

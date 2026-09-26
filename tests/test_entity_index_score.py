@@ -1,6 +1,7 @@
 import unittest
 
 from app.services.entity_index_score import EntityIndexScore
+from app.services.entity_normalizer import EntityNormalizer
 
 
 class EntityIndexScoreTests(unittest.TestCase):
@@ -99,3 +100,11 @@ class EntityIndexScoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EntityIndexScoreThresholdTests(unittest.TestCase):
+    def test_default_threshold_is_eighty_five_percent(self):
+        self.assertEqual(EntityIndexScore.DEFAULT_MIN_SIMILARITY, 0.85)
+
+    def test_entity_grouping_default_threshold_is_eighty_five_percent(self):
+        self.assertEqual(EntityNormalizer.DEFAULT_THRESHOLD, 85.0)

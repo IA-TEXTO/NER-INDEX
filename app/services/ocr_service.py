@@ -1,183 +1,77 @@
 # betindex/app/services/ocr_service.py
 
-from pathlib import Path
-
 import re
 import unicodedata
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-import numpy as np
-from PIL import Image
+import httpx
+from PIL import Image, ImageSequence
 
-from pdf2image import convert_from_path
-from paddleocr import PaddleOCR
+from app.core.config import settings
 
 
 class OCRService:
+    """Extract OCR through the dedicated OCR GPU API.
 
-    def __init__(self):
+    PaddleOCR and the local BERT NER both need CUDA.  They load incompatible
+    CUDA binary stacks when they share this process, so OCR is intentionally
+    executed by the dedicated service.  The indexer still receives one cleaned
+    continuous text in exactly the same way as before.
+    """
 
-        self.ocr = PaddleOCR(
-            lang="pt",
-            use_doc_orientation_classify=False,
-            use_doc_unwarping=False,
-            use_textline_orientation=True,
-            device="gpu",
-        )
+    SUPPORTED_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"}
 
-    def extract_text(self, file_path):
+    def __init__(self, *, provider: str | None = None, api_url: str | None = None, timeout: float | None = None):
+        self.provider = (provider or settings.ocr_provider).strip().lower()
+        self.api_url = (api_url or settings.ocr_api_url).rstrip("/")
+        self.timeout = timeout if timeout is not None else settings.ocr_timeout_seconds
+        if self.provider != "remote-api":
+            raise ValueError("OCR_PROVIDER deve ser 'remote-api'.")
+
+    def extract_text(self, file_path: str) -> str:
 
         path = Path(file_path)
 
         if not path.exists():
             raise FileNotFoundError(file_path)
 
-        if path.suffix.lower() == ".pdf":
+        suffix = path.suffix.lower()
+        if suffix not in self.SUPPORTED_SUFFIXES:
+            raise ValueError(f"Formato não suportado: {path.suffix}")
 
-            pages = convert_from_path(
-                str(path),
-                dpi=180,
-            )
+        with ExitStack() as stack:
+            upload_path = path
+            upload_name = path.name
+            if suffix != ".pdf":
+                # The dedicated endpoint accepts PDF. Convert the original
+                # image locally without OCR so PNG/JPEG/WEBP/TIFF uploads keep
+                # their documented support; multi-page TIFFs remain multi-page.
+                with Image.open(path) as source:
+                    pages = [page.convert("RGB") for page in ImageSequence.Iterator(source)]
+                if not pages:
+                    return ""
+                temporary = stack.enter_context(NamedTemporaryFile(suffix=".pdf"))
+                pages[0].save(temporary.name, "PDF", save_all=True, append_images=pages[1:])
+                upload_path = Path(temporary.name)
+                upload_name = f"{path.stem}.pdf"
 
-        elif path.suffix.lower() in {
-            ".png",
-            ".jpg",
-            ".jpeg",
-            ".webp",
-            ".tif",
-            ".tiff",
-        }:
-
-            pages = [
-                Image.open(path).convert("RGB")
-            ]
-
-        else:
-
-            raise ValueError(
-                f"Formato não suportado: {path.suffix}"
-            )
-
-        texts = []
-
-        for page in pages:
-
-            text = self._ocr_page(page)
-
-            if text:
-                texts.append(
-                    self.clean_text(text)
-                )
-
-        return "\n\n".join(
-            x for x in texts if x
-        ).strip()
-
-    def _ocr_page(self, image):
-
-        # PaddleOCR não aceita PIL.Image diretamente.
-        # Converte para numpy.ndarray RGB contíguo.
-        if isinstance(image, Image.Image):
-
-            image = np.asarray(
-                image.convert("RGB")
-            )
-
-        image = np.ascontiguousarray(
-            image
-        )
-
-        lines = []
-
-        for res in self.ocr.predict(image):
-
-            data = getattr(
-                res,
-                "json",
-                None,
-            )
-
-            data = (
-                data()
-                if callable(data)
-                else data
-            )
-
-            if not isinstance(data, dict):
-                continue
-
-            p = data.get(
-                "res",
-                data,
-            )
-
-            if not isinstance(p, dict):
-                continue
-
-            texts = p.get(
-                "rec_texts",
-                [],
-            )
-
-            scores = p.get(
-                "rec_scores",
-                [],
-            )
-
-            polys = p.get(
-                "rec_polys",
-                [],
-            )
-
-            for i, text in enumerate(texts):
-
-                text = str(text).strip()
-
-                if not text:
-                    continue
-
-                try:
-
-                    score = (
-                        float(scores[i])
-                        if i < len(scores)
-                        else 1.0
+            handle = stack.enter_context(upload_path.open("rb"))
+            try:
+                with httpx.Client(timeout=self.timeout) as client:
+                    response = client.post(
+                        f"{self.api_url}/ocr/pdf",
+                        files={"arquivo": (upload_name, handle, "application/pdf")},
                     )
+                response.raise_for_status()
+            except httpx.HTTPError as exc:
+                raise RuntimeError(f"OCR remoto indisponível: {exc}") from exc
 
-                except Exception:
-
-                    score = 1.0
-
-                y = 0
-
-                if i < len(polys):
-
-                    try:
-
-                        y = min(
-                            float(q[1])
-                            for q in polys[i]
-                        )
-
-                    except Exception:
-
-                        pass
-
-                lines.append(
-                    (
-                        y,
-                        text,
-                        score,
-                    )
-                )
-
-        lines.sort(
-            key=lambda x: x[0]
-        )
-
-        return "\n".join(
-            x[1]
-            for x in lines
-        )
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise RuntimeError("OCR remoto retornou uma resposta inválida.")
+        return self.clean_text(str(payload.get("texto") or ""))
 
     @staticmethod
     def clean_text(text):

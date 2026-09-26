@@ -1,11 +1,12 @@
-import paddle
+import torch
 
-print(f"Paddle: {paddle.__version__}")
-print(f"CUDA compilado: {paddle.is_compiled_with_cuda()}")
-print(f"Dispositivo: {paddle.device.get_device()}")
+print(f"PyTorch: {torch.__version__}")
+print(f"CUDA compilado: {torch.version.cuda}")
+print(f"CUDA disponível: {torch.cuda.is_available()}")
 
-if not paddle.is_compiled_with_cuda():
-    raise RuntimeError("PaddlePaddle GPU não está instalado.")
+if not torch.cuda.is_available():
+    raise RuntimeError("PyTorch CUDA não encontrou uma GPU NVIDIA.")
 
-paddle.utils.run_check()
-print("Paddle GPU OK")
+print(f"Dispositivo: {torch.cuda.get_device_name(0)}")
+torch.zeros(1, device="cuda")
+print("PyTorch GPU OK")

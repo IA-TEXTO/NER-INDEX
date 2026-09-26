@@ -5,10 +5,15 @@ from app.db.models import Document, Entity, EntityMention
 from app.services.entity_normalizer import EntityNormalizer
 
 class IndexService:
-    def __init__(self, db, corpus_id="default"):
+    def __init__(self, db, corpus_id="default", grouping_threshold=None):
         self.db = db
         self.corpus_id = corpus_id
         self.normalizer = EntityNormalizer()
+        self.grouping_threshold = (
+            self.normalizer.DEFAULT_THRESHOLD
+            if grouping_threshold is None
+            else min(max(float(grouping_threshold), 50.0), 100.0)
+        )
 
     def _fuzzy_match(self, entity_type, value):
         normalized = self.normalizer.normalize(value)
@@ -17,7 +22,7 @@ class IndexService:
             return None, {
                 "matched": False,
                 "score": 0.0,
-                "threshold": self.normalizer.DEFAULT_THRESHOLD,
+                "threshold": self.grouping_threshold,
                 "method": "empty",
                 "source": value,
                 "candidate": None,
@@ -35,7 +40,7 @@ class IndexService:
             return exact, {
                 "matched": True,
                 "score": 100.0,
-                "threshold": self.normalizer.DEFAULT_THRESHOLD,
+                "threshold": self.grouping_threshold,
                 "method": "exact",
                 "source": value,
                 "candidate": exact.value,
@@ -101,7 +106,7 @@ class IndexService:
                 best_score = score
                 best_details = details
 
-        threshold = self.normalizer.DEFAULT_THRESHOLD
+        threshold = self.grouping_threshold
 
         if best is not None and best_score >= threshold:
             return best, {
@@ -143,7 +148,7 @@ class IndexService:
             fuzzy = {
                 "matched": True,
                 "score": 100.0,
-                "threshold": self.normalizer.DEFAULT_THRESHOLD,
+                "threshold": self.grouping_threshold,
                 "method": "exact",
                 "source": value,
                 "candidate": exact.value,

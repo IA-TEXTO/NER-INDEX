@@ -48,9 +48,7 @@ def run_sweep(
 ) -> dict[str, Any]:
     queries, qrels = _load_benchmark(source_dir)
     metadata = json.loads((source_dir / "import_metadata.json").read_text(encoding="utf-8"))
-    candidate_ids = set(str(value) for value in metadata.get("ner_document_ids", []))
-    if not candidate_ids:
-        raise RuntimeError("O import_metadata.json não possui o pool comum com NER.")
+    source_candidate_ids = set(str(value) for value in metadata.get("ner_document_ids", []))
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Query scores are computed once per method. The sweep changes only the
@@ -64,6 +62,14 @@ def run_sweep(
         corpus_size = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == corpus_id)) or 0)
         if db.scalar(select(EntityMention.id).join(Document).where(Document.corpus_id == corpus_id).limit(1)) is None:
             raise RuntimeError("O índice NER está vazio; não há pool comparável.")
+        candidate_ids = set(str(value) for value in db.execute(
+            select(Document.external_id)
+            .join(EntityMention, EntityMention.document_id == Document.id)
+            .where(Document.corpus_id == corpus_id)
+            .distinct()
+        ).scalars()) or source_candidate_ids
+        if not candidate_ids:
+            raise RuntimeError("Não há documentos com menções NER no pool do experimento.")
         for query_id, query in queries.items():
             pool_size = max(corpus_size, len(candidate_ids), top_k)
             bm25_results = _filter_to_pool(

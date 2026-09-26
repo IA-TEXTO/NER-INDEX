@@ -5,6 +5,7 @@ import { SearchPage } from "./pages/search";
 import { DocumentsPage } from "./pages/documents";
 import { IndexingPage } from "./pages/indexing";
 import { ExperimentsPage } from "./pages/experiments";
+import { FullParameterSweepPage } from "./pages/full-parameter-sweep";
 import { SettingsPage } from "./pages/settings";
 
 export default function App() {
@@ -16,6 +17,7 @@ export default function App() {
         <Route path="/documents" element={<DocumentsPage />} />
         <Route path="/indexing" element={<IndexingPage />} />
         <Route path="/experiments" element={<ExperimentsPage />} />
+        <Route path="/full-parameter-sweep" element={<FullParameterSweepPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

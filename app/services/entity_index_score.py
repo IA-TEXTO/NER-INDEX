@@ -35,18 +35,12 @@ class EntityIndexScore:
     label.
     """
 
-    DEFAULT_MIN_SIMILARITY = 0.90
+    # Keep the retrieval threshold aligned with canonical-entity grouping.
+    DEFAULT_MIN_SIMILARITY = 0.85
 
     @staticmethod
     def fusion_score(entity_score: float) -> float:
-        """Map a non-negative raw EntityScore to (0, 1) without top-score ties.
-
-        Dividing by the maximum result of a query makes every top result equal
-        to 1.0, even when its raw evidence differs from another query.  This
-        monotonic saturation preserves the ranking and never returns 1.0 for
-        a finite EntityScore, while providing a bounded scale for hybrid
-        fusion with BM25.
-        """
+        """Map the raw EntityScore to (0, 1) for comparable score fusion."""
 
         non_negative = max(float(entity_score), 0.0)
         return non_negative / (1.0 + non_negative)
@@ -340,8 +334,8 @@ class EntityIndexScore:
             )
 
         for item in results:
-            # Score fusion needs a comparable 0..1 scale; retain entity_score
-            # above for a scientific/auditable report of the raw formula.
+            # Keep the raw score separately for auditability, while the score
+            # consumed by hybrid fusion remains in a stable 0..1 scale.
             item["score"] = round(self.fusion_score(item["entity_score"]), 6)
         results.sort(key=lambda item: (-item["score"], -item["entity_score"], str(item["id"])))
         for rank, item in enumerate(results, start=1):

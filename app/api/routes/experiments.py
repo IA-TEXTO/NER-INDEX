@@ -1,11 +1,15 @@
 import os
 import json
 import csv
+import math
+import threading
+import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
@@ -15,7 +19,10 @@ from app.db.models import Corpus, Document, Entity, EntityMention
 from app.services.bm25_service import get_bm25_service
 from app.services.corpus_service import corpus_service
 from app.services.embedding_service import get_embedding_service
+from app.services.experiment_archive_service import ExperimentArchiveService
+from app.services.ner_client import MODELS
 from app.db.migrations import move_corpus_index_files
+from scripts.parameter_sweep import EVALUATION_NER_PROVIDER
 
 
 router = APIRouter(
@@ -34,6 +41,32 @@ class ArchivedRunImportRequest(BaseModel):
     lexical_method: Literal["bm25"] = "bm25"
 
 
+class InteractiveRunSaveRequest(BaseModel):
+    """Results calculated by the UI from real API retrieval calls."""
+
+    name: str = Field(min_length=1, max_length=160)
+    dataset: str = Field(default="BertIndex")
+    corpus_id: str | None = Field(default=None, max_length=100)
+    top_k: int = Field(10, ge=1, le=1000)
+    config: dict[str, Any] = Field(default_factory=dict)
+    summary: list[dict[str, Any]] = Field(default_factory=list)
+    per_query: list[dict[str, Any]] = Field(default_factory=list)
+    results: list[dict[str, Any]] = Field(default_factory=list, max_length=100000)
+    sweep: list[dict[str, Any]] = Field(default_factory=list)
+    queries_data: list[dict[str, Any]] = Field(default_factory=list)
+    qrels_data: list[dict[str, Any]] = Field(default_factory=list)
+    candidate_pool_size: int = Field(default=0, ge=0)
+    ner_comparable: bool = False
+
+
+class FullParameterSweepRequest(BaseModel):
+    corpus_id: str = Field(min_length=1, max_length=100)
+
+
+_full_sweep_jobs: dict[str, dict[str, Any]] = {}
+_full_sweep_jobs_lock = threading.RLock()
+
+
 def _dataset_path() -> Path:
     return Path(
         os.getenv(
@@ -49,6 +82,68 @@ def _runs_root() -> Path:
 
 def _reports_root() -> Path:
     return Path(os.getenv("EXPERIMENT_REPORTS_PATH", "reports"))
+
+
+def _full_sweep_output_dir(job_id: str) -> Path:
+    now = datetime.now()
+    return (
+        _runs_root()
+        / now.strftime("%Y-%m-%d")
+        / now.strftime("%H-%M-%S")
+        / f"full-parameter-sweep-{job_id}"
+    )
+
+
+def _set_full_sweep_job(job_id: str, **changes: Any) -> None:
+    with _full_sweep_jobs_lock:
+        _full_sweep_jobs[job_id] = {**_full_sweep_jobs[job_id], **changes}
+
+
+def _run_full_parameter_sweep_job(
+    job_id: str,
+    source_dir: Path,
+    output_dir: Path,
+    corpus_id: str,
+) -> None:
+    """Run outside the request lifecycle; NER reindexing can take minutes."""
+
+    _set_full_sweep_job(job_id, status="running", started_at=datetime.now().isoformat(), message="Preparando o sweep.")
+
+    def on_progress(grouping_threshold: int, completed: int, total: int, stage: str) -> None:
+        _set_full_sweep_job(
+            job_id,
+            progress=math.floor(completed * 100 / total),
+            current_grouping_threshold=grouping_threshold,
+            completed_grouping_runs=completed,
+            total_grouping_runs=total,
+            message=f"{stage}: agrupamento NER em {grouping_threshold}% ({completed}/{total}).",
+        )
+
+    try:
+        from scripts.run_full_parameter_sweep import run_sweep
+
+        report = run_sweep(
+            source_dir,
+            output_dir,
+            corpus_id=corpus_id,
+            progress_callback=on_progress,
+        )
+    except Exception as exc:
+        _set_full_sweep_job(
+            job_id,
+            status="failed",
+            finished_at=datetime.now().isoformat(),
+            message=f"{type(exc).__name__}: {exc}",
+        )
+        return
+    _set_full_sweep_job(
+        job_id,
+        status="completed",
+        progress=100,
+        finished_at=datetime.now().isoformat(),
+        message="Sweep concluído.",
+        configuration_count=report["configuration_count"],
+    )
 
 
 def _benchmark_source(run_id: str) -> tuple[Path, str, str]:
@@ -352,6 +447,7 @@ def _load_archived_run(run_id: str, *, include_details: bool = True) -> dict[str
         "date": parts[0] if len(parts) > 0 else None,
         "time": parts[1] if len(parts) > 1 else None,
         "dataset": benchmark.get("benchmark", parts[-1]),
+        "corpus_id": benchmark.get("corpus_id") or metadata.get("corpus_id"),
         "top_k": benchmark.get("top_k"),
         "queries": benchmark.get("queries", 0),
         "qrels": benchmark.get("qrels", 0),
@@ -476,6 +572,113 @@ def list_persisted_collections(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/full-parameter-sweep/options")
+def full_parameter_sweep_options():
+    """List the versioned query/qrel protocols available to the sweep UI."""
+
+    return {
+        "benchmarks": [
+            {
+                "id": benchmark_id,
+                "dataset": item["dataset"],
+                "description": item["description"],
+                "ready": (item["source_dir"] / "queries.csv").exists() and (item["source_dir"] / "qrels.csv").exists(),
+            }
+            for benchmark_id, item in _evaluation_corpora().items()
+        ]
+    }
+
+
+@router.post("/full-parameter-sweep", status_code=202)
+def start_full_parameter_sweep(
+    request: FullParameterSweepRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """Start the 150-configuration mean-P@K NER/BM25 sweep for a corpus."""
+
+    corpus_id = corpus_service.normalize_id(request.corpus_id)
+    model = MODELS.get(EVALUATION_NER_PROVIDER)
+    if model is None or model.provider != "huggingface":
+        raise HTTPException(status_code=503, detail="O modelo BERTimbau LeNER-Br não está disponível para o sweep.")
+    if db.get(Corpus, corpus_id) is None:
+        raise HTTPException(status_code=404, detail="Corpus selecionado não existe no banco.")
+    documents = int(db.scalar(select(func.count()).select_from(Document).where(Document.corpus_id == corpus_id)) or 0)
+    if not documents:
+        raise HTTPException(status_code=409, detail="O corpus selecionado não possui documentos.")
+    # The P@K protocol is meaningful only against the qrels that belong to this exact
+    # persisted corpus. Do not let the UI accidentally pair another corpus
+    # with an unrelated benchmark protocol.
+    protocol = _evaluation_corpora().get(corpus_id)
+    if protocol is None:
+        raise HTTPException(status_code=409, detail="O corpus selecionado não possui consultas e qrels para a avaliação P@K.")
+    source_dir: Path = protocol["source_dir"]
+    if not (source_dir / "queries.csv").exists() or not (source_dir / "qrels.csv").exists():
+        raise HTTPException(status_code=503, detail="O protocolo selecionado não possui queries.csv e qrels.csv.")
+    if not _index_state(db, corpus_id, documents=documents)["bm25"]:
+        raise HTTPException(status_code=409, detail="Reconstrua o índice BM25 antes de iniciar o sweep completo.")
+    with _full_sweep_jobs_lock:
+        active = next((job for job in _full_sweep_jobs.values() if job["status"] in {"queued", "running"}), None)
+        if active is not None:
+            raise HTTPException(status_code=409, detail="Já existe um sweep completo em execução.")
+        # The regular Search page reads the active corpus. Activating the exact
+        # corpus only after the job is accepted makes its subsequent search use
+        # the same documents without changing state for a rejected request.
+        corpus_service.activate(db, corpus_id)
+        job_id = uuid.uuid4().hex[:12]
+        output_dir = _full_sweep_output_dir(job_id)
+        _full_sweep_jobs[job_id] = {
+            "job_id": job_id,
+            "status": "queued",
+            "progress": 0,
+            "corpus_id": corpus_id,
+            "benchmark_id": corpus_id,
+            "benchmark": protocol["dataset"],
+            "ner_provider": EVALUATION_NER_PROVIDER,
+            "ner_model": model.name,
+            "top_k": 10,
+            "configuration_count": 150,
+            "completed_grouping_runs": 0,
+            "total_grouping_runs": 6,
+            "output_dir": str(output_dir),
+            "message": "Sweep enfileirado.",
+        }
+    background_tasks.add_task(
+        _run_full_parameter_sweep_job,
+        job_id,
+        source_dir,
+        output_dir,
+        corpus_id,
+    )
+    return _full_sweep_jobs[job_id]
+
+
+@router.get("/full-parameter-sweep/{job_id}")
+def full_parameter_sweep_status(job_id: str):
+    with _full_sweep_jobs_lock:
+        job = _full_sweep_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Execução do sweep não encontrada.")
+        return dict(job)
+
+
+@router.get("/full-parameter-sweep/{job_id}/results")
+def full_parameter_sweep_results(job_id: str):
+    """Return the persisted full report only after its background job finishes."""
+
+    with _full_sweep_jobs_lock:
+        job = _full_sweep_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Execução do sweep não encontrada.")
+        if job["status"] != "completed":
+            raise HTTPException(status_code=409, detail="O sweep ainda não foi concluído.")
+        report_path = Path(job["output_dir"]) / "full_parameter_sweep.json"
+    report = _read_json(report_path)
+    if not report:
+        raise HTTPException(status_code=404, detail="Relatório do sweep não encontrado.")
+    return report
+
+
 @router.post("/corpora/{corpus_id}/activate")
 def activate_corpus(corpus_id: str, db: Session = Depends(get_db)):
     """Select a corpus and complete only indexes missing from disk/database."""
@@ -545,6 +748,27 @@ def import_corpus(corpus_id: str, db: Session = Depends(get_db)):
     return {"status": "ok", "activation": _evaluation_activation_payload(db, stored_id)}
 
 
+@router.post("/runs")
+def save_interactive_run(request: InteractiveRunSaveRequest, db: Session = Depends(get_db)):
+    """Archive a completed UI experiment with its report and raw evidence."""
+
+    payload = request.model_dump()
+    payload["corpus_id"] = corpus_service.normalize_id(
+        request.corpus_id or corpus_service.active_id(db)
+    )
+    if db.get(Corpus, payload["corpus_id"]) is None:
+        raise HTTPException(status_code=404, detail="Corpus do experimento não existe no banco.")
+    payload["config"] = {
+        **payload.get("config", {}),
+        "ner_grouping_threshold": corpus_service.ner_grouping_threshold(db, payload["corpus_id"]),
+    }
+    try:
+        saved = ExperimentArchiveService(_runs_root(), _reports_root()).save(payload)
+        return _load_archived_run(saved["run_id"])
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=f"Não foi possível arquivar o experimento: {exc}") from exc
+
+
 @router.get("/runs")
 def list_archived_runs():
     """List only completed, persisted benchmark runs available to the UI."""
@@ -558,10 +782,7 @@ def list_archived_runs():
         run_dir = result_path.parent
         run_id = str(run_dir.relative_to(root))
         loaded = _load_archived_run(run_id, include_details=False)
-        # The running system uses BM25. Old TF-IDF artifacts remain on disk for
-        # provenance, but cannot be replayed as current experimental results.
-        if "bm25" in loaded.get("metrics", {}):
-            runs.append(loaded)
+        runs.append(loaded)
     return {"runs": runs}
 
 
@@ -583,6 +804,21 @@ def import_archived_run(request: ArchivedRunImportRequest, db: Session = Depends
 
     try:
         from scripts.import_normalized_benchmark import import_benchmark
+
+        saved_corpus_id = result.get("corpus_id")
+        if saved_corpus_id and db.get(Corpus, corpus_service.normalize_id(str(saved_corpus_id))) is not None:
+            corpus_id = corpus_service.normalize_id(str(saved_corpus_id))
+            _, rebuilt = _ensure_missing_indexes(db, corpus_id)
+            corpus_service.activate(db, corpus_id)
+            activation = _evaluation_activation_payload(db, corpus_id, reused=not bool(rebuilt))
+            activation["indexes_completed"] = rebuilt
+            result["activation"] = {
+                "status": "ok",
+                "dataset": result.get("dataset"),
+                "lexical_method": request.lexical_method,
+                **activation,
+            }
+            return result
 
         source_dir, dataset_id, corpus_id = _benchmark_source(request.run_id)
         _, run_dir = _safe_run_path(request.run_id)

@@ -15,7 +15,7 @@ from app.api.routes.experiments import router as experiments_router
 Base.metadata.create_all(bind=engine)
 upgrade_schema(engine)
 migrate_legacy_index_files()
-app = FastAPI(title="NER Indexer - PaddleOCR", version="1.0.0")
+app = FastAPI(title="BertIndex", version="1.0.0")
 
 cors_origins = [
     origin.strip()
@@ -43,4 +43,4 @@ app.include_router(experiments_router, prefix="/api")
 
 @app.get("/")
 def health():
-    return {"status": "ok", "service": "NER Indexer - PaddleOCR"}
+    return {"status": "ok", "service": "BertIndex", "ocr_provider": os.getenv("OCR_PROVIDER", "remote-api")}

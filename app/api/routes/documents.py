@@ -5,14 +5,17 @@ import os
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
-from app.db.models import Document
+from app.db.models import Corpus, Document
+from app.core.config import settings
 from app.services.ocr_service import OCRService
-from app.services.ner_client import NERClient
+from app.services.ner_client import MODELS, NERClient, available_models
+from app.services.ner_index_service import rebuild_ner_index_for_corpus
 from app.services.index_service import IndexService
 from app.services.bm25_service import get_bm25_service
 from app.services.embedding_service import get_embedding_service
@@ -25,8 +28,68 @@ router = APIRouter(
 )
 
 ocr_service = OCRService()
-ner_client = NERClient()
 logger = logging.getLogger(__name__)
+
+
+class NERReindexRequest(BaseModel):
+    provider: str = Field(..., description="Identificador do NER a aplicar")
+    corpus_id: str | None = Field(None, description="Corpus persistido a reindexar; padrão: corpus ativo")
+    all_corpora: bool = Field(False, description="Reprocessa todos os corpora persistidos")
+    grouping_threshold: float = Field(85.0, ge=50.0, le=100.0, description="Similaridade mínima para agrupar entidades na indexação")
+
+
+@router.get("/ner/models")
+def ner_models(db: Session = Depends(get_db)):
+    """List selectable extractors and the model pinned to the active corpus."""
+    corpus_id = corpus_service.active_id(db)
+    return {
+        "corpus_id": corpus_id,
+        "selected_provider": corpus_service.ner_provider(db, corpus_id),
+        "grouping_threshold": corpus_service.ner_grouping_threshold(db, corpus_id),
+        "device": settings.ner_device,
+        "models": available_models(),
+    }
+
+
+@router.get("/ner/corpora")
+def ner_corpora(db: Session = Depends(get_db)):
+    """List persisted corpora available for an explicit NER rebuild."""
+    corpora = corpus_service.list(db)
+    for corpus in corpora:
+        corpus["grouping_threshold"] = corpus_service.ner_grouping_threshold(db, corpus["id"])
+    return {"active_corpus_id": corpus_service.active_id(db), "corpora": corpora}
+
+
+@router.post("/ner/reindex")
+async def reindex_ner(request: NERReindexRequest, db: Session = Depends(get_db)):
+    """Apply the selected NER to a chosen corpus or every persisted corpus."""
+    if request.provider not in MODELS:
+        raise HTTPException(status_code=422, detail="NER selecionado não existe.")
+    selected = corpus_service.normalize_id(request.corpus_id) if request.corpus_id else corpus_service.active_id(db)
+    if not request.all_corpora and db.get(Corpus, selected) is None:
+        raise HTTPException(status_code=404, detail="Corpus selecionado não existe.")
+    corpus_ids = (
+        [corpus.id for corpus in db.execute(select(Corpus).order_by(Corpus.created_at)).scalars().all()]
+        if request.all_corpora else [selected]
+    )
+    results = []
+    try:
+        for corpus_id in corpus_ids:
+            result = await rebuild_ner_index_for_corpus(
+                db, corpus_id, provider=request.provider, concurrency=8,
+                grouping_threshold=request.grouping_threshold,
+            )
+            corpus_service.set_ner_provider(
+                db, corpus_id, request.provider, MODELS[request.provider].model_name
+            )
+            corpus_service.set_ner_grouping_threshold(db, corpus_id, request.grouping_threshold)
+            db.commit()
+            results.append({"corpus_id": corpus_id, **result})
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Falha ao reindexar NER")
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"status": "ok", "provider": request.provider, "grouping_threshold": request.grouping_threshold, "reindexed": results}
 
 
 @router.get("")
@@ -139,13 +202,17 @@ async def index_document(
             "message": "OCR não encontrou texto no documento.",
         }
 
-    ner = await ner_client.extract_entities(
+    selected_corpus_id = corpus_service.active_id(db)
+    ner = await NERClient(corpus_service.ner_provider(db, selected_corpus_id)).extract_entities(
         text
     )
 
-    selected_corpus_id = corpus_service.active_id(db)
     doc, total, response_entities = (
-        IndexService(db, selected_corpus_id).index_document(
+        IndexService(
+            db,
+            selected_corpus_id,
+            grouping_threshold=corpus_service.ner_grouping_threshold(db, selected_corpus_id),
+        ).index_document(
             document_id,
             text,
             ner.get("entidades", {}),

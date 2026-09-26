@@ -8,9 +8,8 @@ sqlalchemy
 psycopg[binary]
 httpx
 Pillow
-pdf2image
-paddleocr
 rapidfuzz
 scikit-learn
 joblib
 sentence-transformers==3.4.1
+transformers>=4.46,<5

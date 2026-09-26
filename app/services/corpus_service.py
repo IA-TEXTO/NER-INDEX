@@ -9,6 +9,10 @@ from sqlalchemy import func, select, update
 
 from app.db.migrations import DEFAULT_CORPUS_ID
 from app.db.models import Corpus, Document, Entity, EntityMention
+from app.core.config import settings
+
+
+DEFAULT_NER_GROUPING_THRESHOLD = 85.0
 
 
 class CorpusService:
@@ -74,6 +78,49 @@ class CorpusService:
         return [{"id": corpus.id, "title": corpus.title, "description": corpus.description, "active": corpus.is_active,
                  "documents": int(documents or 0), "entities": int(entities or 0), "mentions": int(mentions or 0),
                  "metadata": json.loads(corpus.metadata_json or "{}")} for corpus, documents, entities, mentions in rows]
+
+    def ner_provider(self, db, corpus_id: str) -> str:
+        """Return the extractor pinned to a corpus, with an env default."""
+        corpus = db.get(Corpus, self.normalize_id(corpus_id))
+        if corpus is None:
+            return settings.ner_provider
+        metadata = json.loads(corpus.metadata_json or "{}")
+        return str(metadata.get("ner", {}).get("provider") or settings.ner_provider)
+
+    def set_ner_provider(self, db, corpus_id: str, provider: str, model_name: str | None = None) -> Corpus:
+        corpus = db.get(Corpus, self.normalize_id(corpus_id))
+        if corpus is None:
+            raise LookupError("Corpus não encontrado.")
+        metadata = json.loads(corpus.metadata_json or "{}")
+        metadata["ner"] = {
+            **metadata.get("ner", {}),
+            "provider": provider,
+            "model_name": model_name,
+        }
+        corpus.metadata_json = json.dumps(metadata, ensure_ascii=False)
+        return corpus
+
+    def ner_grouping_threshold(self, db, corpus_id: str) -> float:
+        corpus = db.get(Corpus, self.normalize_id(corpus_id))
+        if corpus is None:
+            return DEFAULT_NER_GROUPING_THRESHOLD
+        metadata = json.loads(corpus.metadata_json or "{}")
+        try:
+            value = float(metadata.get("ner", {}).get("grouping_threshold", DEFAULT_NER_GROUPING_THRESHOLD))
+        except (TypeError, ValueError):
+            value = DEFAULT_NER_GROUPING_THRESHOLD
+        return min(max(value, 50.0), 100.0)
+
+    def set_ner_grouping_threshold(self, db, corpus_id: str, threshold: float) -> Corpus:
+        corpus = db.get(Corpus, self.normalize_id(corpus_id))
+        if corpus is None:
+            raise LookupError("Corpus não encontrado.")
+        metadata = json.loads(corpus.metadata_json or "{}")
+        ner = dict(metadata.get("ner", {}))
+        ner["grouping_threshold"] = min(max(float(threshold), 50.0), 100.0)
+        metadata["ner"] = ner
+        corpus.metadata_json = json.dumps(metadata, ensure_ascii=False)
+        return corpus
 
 
 corpus_service = CorpusService()

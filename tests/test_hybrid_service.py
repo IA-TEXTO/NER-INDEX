@@ -81,3 +81,14 @@ class HybridSearchServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HybridCandidatePoolTests(unittest.TestCase):
+    def test_ner_pool_filter_keeps_only_allowed_documents_and_reassigns_rank(self):
+        from app.api.routes.hybrid import _restrict_ner_candidates
+
+        results = [{"id": "outside", "rank": 1}, {"id": "inside", "rank": 2}]
+        filtered = _restrict_ner_candidates(results, {"inside"})
+
+        self.assertEqual([item["id"] for item in filtered], ["inside"])
+        self.assertEqual(filtered[0]["rank"], 1)

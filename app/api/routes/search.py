@@ -15,16 +15,13 @@ router = APIRouter(
     tags=["Search"],
 )
 
-ner_client = NERClient()
-
-
 @router.get("/text")
 async def search_free_text(
     query: str = Query(
         ...,
         description="Texto livre contendo as entidades a serem buscadas",
     ),
-    threshold: float = Query(90.0, description="Similaridade mínima de entidade (0-100)"),
+    threshold: float = Query(85.0, description="Similaridade mínima de entidade (0-100)"),
     corpus_id: str | None = Query(None, description="Corpus persistido; padrão: corpus ativo"),
     db: Session = Depends(get_db),
 ):
@@ -35,8 +32,11 @@ async def search_free_text(
     candidate selection or scoring.
     """
 
-    query_entities, query_ner_error = await extract_query_entities(query, ner_client)
     selected_corpus_id = corpus_id or corpus_service.active_id(db)
+    # Query extraction must use the same label set that produced this corpus.
+    query_entities, query_ner_error = await extract_query_entities(
+        query, NERClient(corpus_service.ner_provider(db, selected_corpus_id))
+    )
     index_result = entity_index_score.search_db(
         db,
         query_entities,

@@ -10,6 +10,54 @@ export async function indexDocument(file: File) {
   });
 }
 
+export interface NERModelOption {
+  id: string;
+  name: string;
+  description: string;
+  provider: "huggingface" | "http";
+  model_name?: string | null;
+  source_url?: string | null;
+}
+
+export interface NERModelsResponse {
+  corpus_id: string;
+  selected_provider: string;
+  device: string;
+  grouping_threshold: number;
+  models: NERModelOption[];
+}
+
+export interface NERCorpusOption {
+  id: string;
+  title: string;
+  description?: string;
+  active: boolean;
+  documents: number;
+  entities: number;
+  mentions: number;
+  grouping_threshold: number;
+}
+
+export async function getNERModels() {
+  return apiRequest<NERModelsResponse>("/api/documents/ner/models");
+}
+
+export async function getNERCorpora() {
+  return apiRequest<{ active_corpus_id: string; corpora: NERCorpusOption[] }>("/api/documents/ner/corpora");
+}
+
+export async function reindexNER(provider: string, corpusId?: string, allCorpora = false, groupingThreshold = 85) {
+  return apiRequest<{
+    status: string;
+    provider: string;
+    grouping_threshold: number;
+    reindexed: Array<Record<string, unknown> & { corpus_id: string }>;
+  }>("/api/documents/ner/reindex", {
+    method: "POST",
+    body: JSON.stringify({ provider, corpus_id: corpusId || null, all_corpora: allCorpora, grouping_threshold: groupingThreshold }),
+  });
+}
+
 interface RawDocumentListResponse {
   documents: Array<{
     id: string;

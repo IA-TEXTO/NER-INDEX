@@ -1,17 +1,15 @@
-FROM paddlepaddle/paddle:3.2.2-gpu-cuda12.9-cudnn9.9
+FROM python:3.10-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     NVIDIA_VISIBLE_DEVICES=all \
-    NVIDIA_DRIVER_CAPABILITIES=compute,utility
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    HF_HOME=/app/data/huggingface
 
 # Dependências do sistema
 RUN apt-get update && apt-get install -y \
-    poppler-utils \
-    libglib2.0-0 \
-    libgl1 \
     libgomp1 \
     curl \
     && rm -rf /var/lib/apt/lists/*
@@ -22,8 +20,8 @@ WORKDIR /app
 COPY requirements.txt .
 
 RUN python3 -m pip install --upgrade pip && \
-    python3 -m pip install --index-url https://download.pytorch.org/whl/cpu \
-        torch==2.5.1+cpu && \
+    python3 -m pip install --index-url https://download.pytorch.org/whl/cu128 \
+        torch==2.7.1+cu128 && \
     python3 -m pip install -r requirements.txt
 
 # Código da aplicação
@@ -37,6 +35,7 @@ COPY scripts ./scripts
 RUN mkdir -p \
     /app/data/documents \
     /app/data/ocr \
+    /app/data/huggingface \
     /app/data/bm25 \
     /app/data/embeddings
 

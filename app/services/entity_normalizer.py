@@ -8,7 +8,9 @@ class EntityNormalizer:
     """Normalização e fuzzy matching tolerante a erros de OCR/NER."""
 
     MIN_FUZZY_LENGTH = 4
-    DEFAULT_THRESHOLD = 90.0
+    # 85 mantém proteção contra aproximações muito diferentes, mas agrupa
+    # variantes de OCR/NER que o limiar anterior de 90 deixava separadas.
+    DEFAULT_THRESHOLD = 85.0
 
     def normalize(self, value: str) -> str:
         # 1. Transforma em minúsculo (Resolve o problema do uppercase)

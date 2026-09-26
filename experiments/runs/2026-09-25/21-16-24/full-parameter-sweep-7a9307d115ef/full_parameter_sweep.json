@@ -1,0 +1,2122 @@
+{
+  "benchmark": "Quati-entity-queries-BM25",
+  "corpus_id": "quati_bm25",
+  "provider": "bertimbau-lenerbr",
+  "top_k": 10,
+  "evaluation": {
+    "metric": "precision_at_k",
+    "k": 10,
+    "label": "P@10"
+  },
+  "search_thresholds": [
+    50,
+    60,
+    70,
+    80,
+    90,
+    100
+  ],
+  "grouping_thresholds": [
+    60,
+    70,
+    80,
+    90,
+    100
+  ],
+  "ner_weights": [
+    10,
+    20,
+    30,
+    40,
+    50
+  ],
+  "configuration_count": 150,
+  "parameter_definition": {
+    "grouping_threshold": "Similaridade mínima (%) para consolidar entidades na indexação NER.",
+    "search_threshold": "Similaridade mínima (%) para correspondência de entidades na busca NER.",
+    "weights": "Peso NER entre 10% e 50%; BM25 é sempre o complemento até 100%."
+  },
+  "retrieval_scope": "Todo o corpus persistido; sem filtro de pool NER para BM25 ou qrels.",
+  "ner_query_errors": 0,
+  "grouping_runs": [
+    {
+      "grouping_threshold": 60,
+      "corpus_documents": 997,
+      "ner_documents_with_mentions": 958,
+      "evaluable_queries": 26,
+      "rebuild": {
+        "provider": "bertimbau-lenerbr",
+        "documents": 997,
+        "ner_documents_processed": 997,
+        "ner_documents_failed": 0,
+        "ner_entities": 2903,
+        "ner_mentions": 14258,
+        "grouping_threshold": 60.0,
+        "persisted_entities": 2903,
+        "persisted_mentions": 14258
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "corpus_documents": 997,
+      "ner_documents_with_mentions": 958,
+      "evaluable_queries": 26,
+      "rebuild": {
+        "provider": "bertimbau-lenerbr",
+        "documents": 997,
+        "ner_documents_processed": 997,
+        "ner_documents_failed": 0,
+        "ner_entities": 4294,
+        "ner_mentions": 14258,
+        "grouping_threshold": 70.0,
+        "persisted_entities": 4294,
+        "persisted_mentions": 14258
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "corpus_documents": 997,
+      "ner_documents_with_mentions": 958,
+      "evaluable_queries": 26,
+      "rebuild": {
+        "provider": "bertimbau-lenerbr",
+        "documents": 997,
+        "ner_documents_processed": 997,
+        "ner_documents_failed": 0,
+        "ner_entities": 5610,
+        "ner_mentions": 14258,
+        "grouping_threshold": 80.0,
+        "persisted_entities": 5610,
+        "persisted_mentions": 14258
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "corpus_documents": 997,
+      "ner_documents_with_mentions": 958,
+      "evaluable_queries": 26,
+      "rebuild": {
+        "provider": "bertimbau-lenerbr",
+        "documents": 997,
+        "ner_documents_processed": 997,
+        "ner_documents_failed": 0,
+        "ner_entities": 6266,
+        "ner_mentions": 14258,
+        "grouping_threshold": 90.0,
+        "persisted_entities": 6266,
+        "persisted_mentions": 14258
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "corpus_documents": 997,
+      "ner_documents_with_mentions": 958,
+      "evaluable_queries": 26,
+      "rebuild": {
+        "provider": "bertimbau-lenerbr",
+        "documents": 997,
+        "ner_documents_processed": 997,
+        "ner_documents_failed": 0,
+        "ner_entities": 6604,
+        "ner_mentions": 14258,
+        "grouping_threshold": 100.0,
+        "persisted_entities": 6604,
+        "persisted_mentions": 14258
+      }
+    }
+  ],
+  "configurations": [
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 50,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 50,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.469231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 50,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.469231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 50,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.442308
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 50,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.365385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 60,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 60,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 60,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.473077
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 60,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 60,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.388462
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 70,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 70,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 70,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.476923
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 70,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.476923
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 70,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 80,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 80,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 80,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.469231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 80,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.469231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 80,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.45
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 90,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 90,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 90,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 90,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 90,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.426923
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 100,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 100,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 100,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 100,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 60,
+      "search_threshold": 100,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.426923
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 50,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 50,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 50,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 50,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.423077
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 50,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.342308
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 60,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 60,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 60,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 60,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.438462
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 60,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.373077
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 70,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 70,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 70,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.469231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 70,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 70,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.442308
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 80,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 80,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 80,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 80,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 80,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.438462
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 90,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 90,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 90,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.473077
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 90,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 90,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.442308
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 100,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 100,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 100,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.473077
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 100,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 70,
+      "search_threshold": 100,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.438462
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 50,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 50,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 50,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 50,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.411538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 50,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.35
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 60,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 60,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 60,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 60,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.434615
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 60,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.361538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 70,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.45
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 70,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 70,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.469231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 70,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 70,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.419231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 80,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 80,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 80,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 80,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 80,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.434615
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 90,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 90,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 90,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 90,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 90,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.438462
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 100,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 100,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 100,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 100,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 80,
+      "search_threshold": 100,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.438462
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 50,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 50,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 50,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 50,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.419231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 50,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.357692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 60,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 60,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 60,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 60,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.434615
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 60,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.365385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 70,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.45
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 70,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 70,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.469231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 70,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 70,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.434615
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 80,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 80,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 80,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 80,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 80,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.438462
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 90,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 90,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 90,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 90,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 90,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.430769
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 100,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 100,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 100,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 100,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 90,
+      "search_threshold": 100,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.442308
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 50,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 50,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 50,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 50,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.419231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 50,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.365385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 60,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 60,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 60,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 60,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.426923
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 60,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.369231
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 70,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.45
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 70,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 70,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 70,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.434615
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 70,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.411538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 80,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 80,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 80,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 80,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 80,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.438462
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 90,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 90,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 90,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 90,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.453846
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 90,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.430769
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 100,
+      "ner_weight": 10,
+      "bm25_weight": 90,
+      "effective_ner_weight": 0.1,
+      "effective_bm25_weight": 0.9,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.461538
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 100,
+      "ner_weight": 20,
+      "bm25_weight": 80,
+      "effective_ner_weight": 0.2,
+      "effective_bm25_weight": 0.8,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 100,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.465385
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 100,
+      "ner_weight": 40,
+      "bm25_weight": 60,
+      "effective_ner_weight": 0.4,
+      "effective_bm25_weight": 0.6,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.457692
+        }
+      }
+    },
+    {
+      "grouping_threshold": 100,
+      "search_threshold": 100,
+      "ner_weight": 50,
+      "bm25_weight": 50,
+      "effective_ner_weight": 0.5,
+      "effective_bm25_weight": 0.5,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.442308
+        }
+      }
+    }
+  ],
+  "best": {
+    "precision_at_k@10": {
+      "grouping_threshold": 60,
+      "search_threshold": 70,
+      "ner_weight": 30,
+      "bm25_weight": 70,
+      "effective_ner_weight": 0.3,
+      "effective_bm25_weight": 0.7,
+      "metrics": {
+        "10": {
+          "precision_at_k": 0.476923
+        }
+      }
+    }
+  },
+  "applied_configuration": {
+    "grouping_threshold": 60,
+    "search_threshold": 70,
+    "ner_weight": 30,
+    "bm25_weight": 70,
+    "effective_ner_weight": 0.3,
+    "effective_bm25_weight": 0.7,
+    "metrics": {
+      "10": {
+        "precision_at_k": 0.476923
+      }
+    },
+    "ner_provider": "bertimbau-lenerbr",
+    "top_k": 10,
+    "bm25_min_score": 0.0,
+    "index_rebuild": {
+      "provider": "bertimbau-lenerbr",
+      "documents": 997,
+      "ner_documents_processed": 997,
+      "ner_documents_failed": 0,
+      "ner_entities": 2903,
+      "ner_mentions": 14258,
+      "grouping_threshold": 60.0,
+      "persisted_entities": 2903,
+      "persisted_mentions": 14258
+    }
+  }
+}

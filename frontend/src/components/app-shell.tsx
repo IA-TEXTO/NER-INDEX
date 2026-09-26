@@ -11,6 +11,7 @@ import {
   Search,
   Settings,
   Sun,
+  TrendingUp,
   UploadCloud,
   X,
 } from "lucide-react";
@@ -25,6 +26,7 @@ const navigation = [
   { to: "/documents", label: "Documentos", icon: BookOpen },
   { to: "/indexing", label: "Indexação", icon: Database },
   { to: "/experiments", label: "Experimentos", icon: FlaskConical },
+  { to: "/full-parameter-sweep", label: "Sweep completo", icon: TrendingUp },
   { to: "/settings", label: "Configurações", icon: Settings },
 ];
 
@@ -34,6 +36,7 @@ const pageNames: Record<string, string> = {
   "/documents": "Documentos",
   "/indexing": "Indexação",
   "/experiments": "Experimentos",
+  "/full-parameter-sweep": "Sweep completo",
   "/settings": "Configurações",
 };
 

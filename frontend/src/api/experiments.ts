@@ -46,6 +46,7 @@ export interface ArchivedExperimentRun {
   date?: string;
   time?: string;
   dataset: string;
+  corpus_id?: string | null;
   top_k?: number;
   queries: number;
   qrels: number;
@@ -57,7 +58,15 @@ export interface ArchivedExperimentRun {
     weights?: Array<{
       ner_weight: number;
       bm25_weight: number;
+      nerWeight?: number;
+      bm25Weight?: number;
       metrics: Record<string, Record<string, number>>;
+      pAtK?: Record<string, number>;
+      meanPAtK?: number;
+      precision?: number;
+      recall?: number;
+      f1?: number;
+      ndcg?: number;
     }>;
   };
   metadata?: Record<string, unknown>;
@@ -71,6 +80,22 @@ export interface ArchivedExperimentRun {
     dataset?: string;
     indexes?: Record<string, unknown>;
   };
+}
+
+export interface SaveExperimentRunRequest {
+  name: string;
+  dataset: string;
+  corpus_id?: string;
+  top_k: number;
+  config: Record<string, unknown>;
+  summary: Array<Record<string, unknown>>;
+  per_query: Array<Record<string, unknown>>;
+  results: Array<Record<string, unknown>>;
+  sweep: Array<Record<string, unknown>>;
+  queries_data: Array<{ query_id: string; text: string }>;
+  qrels_data: Array<{ query_id: string; document_id: string; score: number }>;
+  candidate_pool_size: number;
+  ner_comparable: boolean;
 }
 
 export interface ImportableExperimentCorpus {
@@ -123,8 +148,87 @@ export interface PersistedCorpusActivation {
   qrels_data?: Array<{ query_id: string; document_id: string; score: number }>;
 }
 
+export interface FullParameterSweepBenchmark {
+  id: string;
+  dataset: string;
+  description: string;
+  ready: boolean;
+}
+
+export interface FullParameterSweepJob {
+  job_id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  progress: number;
+  corpus_id: string;
+  benchmark_id: string;
+  benchmark: string;
+  ner_provider?: string;
+  ner_model?: string;
+  top_k: number;
+  configuration_count: number;
+  completed_grouping_runs: number;
+  total_grouping_runs: number;
+  current_grouping_threshold?: number;
+  output_dir: string;
+  message: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface FullParameterSweepConfiguration {
+  grouping_threshold: number;
+  search_threshold: number;
+  ner_weight: number;
+  bm25_weight: number;
+  effective_ner_weight: number;
+  effective_bm25_weight: number;
+  /** Macro P@K for each cutoff in the evaluation protocol. */
+  p_at_k: Record<"1" | "3" | "5" | "10", number>;
+  /** Arithmetic mean of P@1, P@3, P@5 and P@10; used to select the winner. */
+  mean_p_at_k: number;
+}
+
+export interface FullParameterSweepReport {
+  /** Version 2 selects the winner by mean P@1/P@3/P@5/P@10. */
+  report_version?: number;
+  benchmark: string;
+  corpus_id: string;
+  provider: string;
+  top_k: number;
+  evaluation: {
+    metric: "mean_precision_at_k";
+    ks: Array<1 | 3 | 5 | 10>;
+    label: string;
+  };
+  search_thresholds: number[];
+  grouping_thresholds: number[];
+  ner_weights: number[];
+  configuration_count: number;
+  grouping_runs: Array<{
+    grouping_threshold: number;
+    corpus_documents: number;
+    ner_documents_with_mentions: number;
+    evaluable_queries: number;
+  }>;
+  configurations: FullParameterSweepConfiguration[];
+  best: { mean_precision_at_k: FullParameterSweepConfiguration };
+  applied_configuration: FullParameterSweepConfiguration & {
+    ner_provider: string;
+    top_k: 10;
+    bm25_min_score: 0;
+  };
+}
+
 export function listArchivedExperimentRuns() {
   return apiRequest<{ runs: ArchivedExperimentRun[] }>("/api/experiments/runs");
+}
+
+/** Persists a completed interactive run and writes its Markdown report. */
+export function saveExperimentRun(payload: SaveExperimentRunRequest) {
+  return apiRequest<ArchivedExperimentRun>("/api/experiments/runs", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 /** Loads recorded metrics and charts only; it does not activate or reindex a corpus. */
@@ -166,6 +270,27 @@ export function reindexExperimentCorpus(corpusId: string) {
     `/api/experiments/corpora/${encodeURIComponent(corpusId)}/reindex`,
     { method: "POST" },
   );
+}
+
+export function listFullParameterSweepOptions() {
+  return apiRequest<{ benchmarks: FullParameterSweepBenchmark[] }>("/api/experiments/full-parameter-sweep/options");
+}
+
+export function startFullParameterSweep(payload: {
+  corpus_id: string;
+}) {
+  return apiRequest<FullParameterSweepJob>("/api/experiments/full-parameter-sweep", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getFullParameterSweepStatus(jobId: string) {
+  return apiRequest<FullParameterSweepJob>(`/api/experiments/full-parameter-sweep/${encodeURIComponent(jobId)}`);
+}
+
+export function getFullParameterSweepResults(jobId: string) {
+  return apiRequest<FullParameterSweepReport>(`/api/experiments/full-parameter-sweep/${encodeURIComponent(jobId)}/results`);
 }
 
 export function loadExperimentDataset() {
@@ -219,6 +344,7 @@ export async function runExperiment(
   const queries = config.queries.map((query) => query.trim()).filter(Boolean);
   const candidateIds = config.candidateDocumentIds?.map(String);
   const candidateSet = candidateIds?.length ? new Set(candidateIds) : undefined;
+  const standaloneHybrid = config.methods.length === 1 && config.methods[0] === "hybrid";
   const requestTopK = config.topK;
 
   // A full benchmark can contain dozens of queries. Running every query and
@@ -247,7 +373,10 @@ export async function runExperiment(
                 config.bm25Weight,
                 config.minScore,
                 config.nerThreshold,
-                candidateIds,
+                // A Hybrid-only run is the reproducibility path for the full
+                // sweep, which evaluates the entire corpus. Multi-model
+                // comparison keeps its explicit common candidate pool.
+                standaloneHybrid ? undefined : candidateIds,
               );
             }
 
@@ -261,7 +390,7 @@ export async function runExperiment(
 
       return responses.flatMap(({ method, response }) =>
         response.results
-          .filter((result) => !candidateSet || candidateSet.has(result.documentId))
+          .filter((result) => (method === "hybrid" && standaloneHybrid) || !candidateSet || candidateSet.has(result.documentId))
           .slice(0, config.topK)
           .map((result, index) => ({
           query,
